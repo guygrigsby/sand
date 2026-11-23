@@ -45,12 +45,11 @@ things follow, and both are on you:
   refuses automatic repair when published commits have no matching copies in the imported
   history. Preserve the published commits and add the intended changes on top.
 
-The Mac can select an existing sandbox worktree with `--worktree <sandbox-path>`.
-This applies to `comments pull`, `comments push`, `ci pull`, `sign`, `up`/`push`, `pr create`, `pr review` and `status`.
-Pull starts the agent in that worktree. Signing imports its branch and returns the signed history there.
-Keep work in the selected checkout and report its full path with the branch at handoff.
-The Mac uses the same flag on the next command, for example `sand up --worktree '~/projects/repo-fix'`.
-Review and CI files retain their usual PR directories and shared repo lock.
+Linked worktrees work without setup. The Mac finds the worktree for the PR's branch with
+`git worktree list` in `~/projects/<repo>`. Pull starts the agent there, and signing returns the
+signed history there. A branch in no linked worktree uses `~/projects/<repo>` itself. Keep a branch
+in one checkout, and report its full path with the branch at handoff. Review and CI files keep
+their PR directories and shared repo lock.
 
 ## New issues
 

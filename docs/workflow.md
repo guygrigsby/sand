@@ -1,17 +1,29 @@
 # Moving work: `status`, `issue create`, `new`, `up`, `shot`
 
-`--worktree <sandbox-path>` selects an existing sandbox checkout and its branch for `up`/`push`, `sign`, `pr create`, `pr review`, `status` and both pull commands.
-`comments push` accepts the same flag. Relative paths start at the sandbox login home; quoted `~/...` and absolute paths also work.
-The worktree must belong to the current repository. An explicit PR or branch must match its branch.
-Empty paths, missing checkouts and detached HEADs stop the command before it writes files or publishes anything.
+## Which box checkout: the branch picks it
 
-The selected path supplies the agent directory, import URL, receive checks and return push.
-Previously, these paths came from separate defaults, so a selected agent directory could differ from the checkout receiving signed history.
-Signing uses the branch's existing local worktree or creates a temporary checkout. Unrelated local branches and uncommitted files stay intact.
-Temporary checkouts are removed after the run; a dirty checkout remains with a warning so recovery cannot discard files.
+Box commands find the box checkout from the branch. The branch comes from the PR, the named
+branch or the Mac's current branch. One ssh call runs `git worktree list` in the box's repo
+checkout (`--repo-dir`, default `~/projects/<repo>`). A linked worktree on that branch supplies the
+agent directory, import URL, receive checks and return push. Otherwise the primary checkout does.
 
-`--repo-dir` retains its directory-only meaning and cannot accompany `--worktree`.
-The repo lock remains shared because worktrees share Git refs and PR files. Separate locks would permit concurrent edits to the same drafts.
+`--worktree <sandbox-path>` came first and was removed. The user typed a box path, sand read the
+branch from it, then checked that branch against the PR. Git allows a branch in one worktree at a
+time, so the branch already names the directory. Two flags with one meaning (`--repo-dir` and
+`--worktree`) also had to be mutually exclusive. Revisit this if a box ever needs one branch in two
+checkouts, which git refuses without `--force`.
+
+A box that cannot answer the lookup gets the primary checkout. The next step talks to the same
+host and reports the failure with more context than the lookup has.
+
+Signing never switches the Mac's branch. A named branch that differs from the current one is signed
+in its existing local worktree or in a temporary checkout. Unrelated local branches and uncommitted
+files stay intact. Sand removes temporary checkouts after the run. A dirty one stays, with a
+warning, so recovery cannot discard files. Before this, `sand up` from another branch switched the
+Mac checkout and failed on any uncommitted file there.
+
+The repo lock stays shared because worktrees share Git refs and PR files. Separate locks would
+permit concurrent edits to the same drafts.
 
 ## Where the work is: `sand status [pr]`
 
@@ -141,7 +153,7 @@ If the current branch has no open PR, its name must be `<branch_prefix>/<issue>-
 then runs the same GitHub signature verification. A missing description stops the run. `push`
 is an alias for `up` so both entry points have the same ordering and checks.
 
-Flags: `--pr`, `--remote`, `--base`, `-y/--yes`, `--allow-other-authors`, `--dry-run`, `--worktree`. The dry run covers all four steps
+Flags: `--pr`, `--remote`, `--base`, `-y/--yes`, `--allow-other-authors`, `--dry-run`. The dry run covers all four steps
 at once: it imports the box branch and fetches locally, but signs, pushes and posts nothing.
 Declining the rewrite at step 1 stops the run rather than
 posting replies about commits that were never signed.

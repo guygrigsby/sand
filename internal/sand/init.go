@@ -471,7 +471,7 @@ func checkBox(g *gaps, cfg Config) {
 // checkBoxCheckout asks the box's checkout of this repo the one question that proves git can
 // talk to it at all, which is what the import at the top of every signing run needs.
 func checkBoxCheckout(g *gaps) {
-	boxURL, _, boxDir := thisRepoOnBox()
+	boxURL, _, boxDir := thisRepoOnBox("")
 	if boxURL == "" {
 		return // not in a repo: checkThisCheckout says so, and once is enough
 	}
