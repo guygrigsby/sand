@@ -84,7 +84,7 @@ the same file contract and restrictions from its prompt.
 
 ## Tickets
 
-`sand new` on the Mac gives Jira tickets to named agents, a demon or a monster each. Every ticket
+`sand new` on the Mac gives Jira tickets to named agents, each named for a creature of Daevabad. Every ticket
 gets its own worktree at `~/projects/<repo>-worktrees/<key>` on the branch
 `<prefix>/<key>-<summary>`, and `~/.sand/<owner>/<repo>/tickets/<key>/ticket.md`: front matter
 naming the key, summary, agent, branch, worktree and base, then the ticket's description as

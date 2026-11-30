@@ -7,7 +7,7 @@
 | Ticket | A Jira issue as sand received it: its key, summary and description. Sand never changes it. | Sand |
 | Ticket key | The Jira key, `PLAT-123`. Names the ticket's directory and its branch. | Sand |
 | Assignment | One ticket that one agent works, in one worktree on one branch, until it is withdrawn. | Sand |
-| Agent | The named worker on an assignment, a demon or monster (`baal`, `grendel`). The name is how the operator and the orchestrator address it. | Sand |
+| Agent | The named worker on an assignment, a creature of Daevabad (`djinn`, `ifrit`, `marid`). The name is how the operator and the orchestrator address it. | Sand |
 | Run | One harness process the box supervises for an assignment: the first work, a review round, a CI round or a description. | Sand |
 | Run end | The fact that a run stopped, and how: finished, failed, stopped or lost. | Sand |
 | Harness | The agent CLI a run starts: `claude` or `pi`. | Sand |

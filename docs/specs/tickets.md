@@ -38,7 +38,7 @@ Entity, aggregate root. One ticket that one agent works, in its own worktree on 
 | Field | Type | Meaning |
 |---|---|---|
 | `ticket` | `Ticket` | The ticket as received. Owned, immutable |
-| `agent` | string | The agent's name, a demon or monster from a fixed list, lowercase letters only (`baal`, `grendel`). Addresses the assignment for the operator and the orchestrator |
+| `agent` | string | The agent's name, a creature of Daevabad from a fixed list of nineteen, lowercase letters only (`djinn`, `ifrit`). Addresses the assignment for the operator and the orchestrator |
 | `branch` | string | `<branch_prefix>/<ticket-key>-<summary-slug>`, fixed at creation. Stored because the summary can change in Jira |
 | `worktree` | string | Absolute path of the assignment's linked worktree on the box |
 | `base` | string | The base ref the branch started from, `origin/main` |

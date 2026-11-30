@@ -120,15 +120,13 @@ func promptTicket(in *bufio.Reader, out io.Writer) (Ticket, error) {
 	return ParseTicket(strings.ToUpper(key), summary, string(desc), "paste")
 }
 
-// agentNames are the names assignments take, the first free one each time. Lowercase letters
-// only, so a name is safe anywhere it lands: a unit, a prefix, a prompt.
+// agentNames are the names assignments take, the first free one each time: the peoples and
+// creatures of the Daevabad books, the run board's theme, from the author's glossary and the
+// named ifrit and marid. Lowercase letters only, so a name is safe anywhere it lands: a unit, a
+// prefix, a prompt. Nineteen names is nineteen live assignments.
 var agentNames = []string{
-	"baal", "grendel", "belial", "kraken", "asmodeus", "hydra", "azazel", "gorgon", "lilith",
-	"chimera", "mammon", "basilisk", "moloch", "wendigo", "abaddon", "golem", "beelzebub",
-	"banshee", "mephisto", "ghoul", "astaroth", "harpy", "paimon", "manticore", "andras",
-	"cerberus", "furfur", "typhon", "gremory", "leviathan", "orobas", "behemoth", "vepar",
-	"fenrir", "zagan", "cyclops", "marchosias", "minotaur", "bune", "medusa", "krampus", "yeti",
-	"lamia", "kelpie", "strix", "nuckelavee", "mothman", "chupacabra",
+	"djinn", "ifrit", "marid", "daeva", "peri", "shedu", "simurgh", "karkadann", "zahhak", "rukh",
+	"ghoul", "nasnas", "ishta", "aeshma", "vizaresh", "qandisha", "sakhr", "sobek", "tiamat",
 }
 
 // ticketBranch is the branch an assignment works on: the prefix, the key, then the summary.

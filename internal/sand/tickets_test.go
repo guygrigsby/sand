@@ -61,7 +61,7 @@ func TestNewAssignsEveryTicketAndStartsTheirAgentsAtOnce(t *testing.T) {
 	if err := os.MkdirAll(live, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(live, "ticket.md"), []byte("---\nkey: PLAT-9\nagent: baal\n---\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(live, "ticket.md"), []byte("---\nkey: PLAT-9\nagent: djinn\n---\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	csvFile := filepath.Join(t.TempDir(), "tickets.csv")
@@ -100,8 +100,8 @@ echo "Jira: body" > "$d/pr-description.md"
 		t.Errorf("agents ran in %v", got)
 	}
 	for key, want := range map[string][]string{
-		"PLAT-1": {"agent: grendel", "branch: kim/PLAT-1-fix-the-leak", "worktree: " + wt("PLAT-1"), "It leaks."},
-		"PLAT-2": {"agent: belial", "branch: kim/PLAT-2-add-a-flag", "Needs --x."},
+		"PLAT-1": {"agent: ifrit", "branch: kim/PLAT-1-fix-the-leak", "worktree: " + wt("PLAT-1"), "It leaks."},
+		"PLAT-2": {"agent: marid", "branch: kim/PLAT-2-add-a-flag", "Needs --x."},
 	} {
 		rec := read(t, filepath.Join(base, "o", "r", "tickets", key, "ticket.md"))
 		for _, w := range want {
@@ -116,7 +116,7 @@ echo "Jira: body" > "$d/pr-description.md"
 	if mustRun(t, box, "git", "branch", "--show-current") != "feature" {
 		t.Error("new moved the box's primary checkout")
 	}
-	for _, w := range []string{"nothing  PLAT-9: already assigned to baal", "ok       grendel PLAT-1", "ok       belial PLAT-2", "[grendel PLAT-1]"} {
+	for _, w := range []string{"nothing  PLAT-9: already assigned to djinn", "ok       ifrit PLAT-1", "ok       marid PLAT-2", "[ifrit PLAT-1]"} {
 		if !strings.Contains(printed, w) {
 			t.Errorf("output missing %q:\n%s", w, printed)
 		}
@@ -184,8 +184,8 @@ func TestLiveAssignmentsReadsOnlyKeysAndFrontMatter(t *testing.T) {
 	base, _ := harness(t)
 	tickets := filepath.Join(base, "o", "r", "tickets")
 	for dir, body := range map[string]string{
-		"PLAT-1 junk": "---\nkey: PLAT-1\nagent: baal\n---\n",
-		"PLAT-2":      "---\nkey: PLAT-2\nagent: grendel\n---\n\nagent: impostor\n",
+		"PLAT-1 junk": "---\nkey: PLAT-1\nagent: djinn\n---\n",
+		"PLAT-2":      "---\nkey: PLAT-2\nagent: ifrit\n---\n\nagent: impostor\n",
 	} {
 		if err := os.MkdirAll(filepath.Join(tickets, dir), 0o755); err != nil {
 			t.Fatal(err)
@@ -199,7 +199,7 @@ func TestLiveAssignmentsReadsOnlyKeysAndFrontMatter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := live["PLAT-1"]; ok || live["PLAT-2"] != "grendel" || len(live) != 1 {
-		t.Errorf("live = %v, want only PLAT-2 by grendel", live)
+	if _, ok := live["PLAT-1"]; ok || live["PLAT-2"] != "ifrit" || len(live) != 1 {
+		t.Errorf("live = %v, want only PLAT-2 by ifrit", live)
 	}
 }

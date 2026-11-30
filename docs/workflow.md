@@ -152,7 +152,7 @@ work on it or create branches. `sand new` is the move that starts work, from Jir
 then the description until Ctrl-D. For each ticket it adds a worktree on the box at
 `~/projects/<repo>-worktrees/<key>` on the branch `<branch_prefix>/<key>-<summary>`, from a fresh
 fetch of the base. It writes `<remote_dir>/<owner>/<repo>/tickets/<key>/ticket.md`, the ticket
-plus its assignment, and names an agent after a demon or a monster, the first name free. Then
+plus its assignment, and names an agent after a creature of Daevabad, the first name free. Then
 every work agent starts at once, each a unit in its own worktree (`docs/review.md`). An agent
 that finishes writes `pr-title.txt` and `pr-description.md` beside `ticket.md`, and `sand up`
 opens each as a draft PR. The model and its decisions: `docs/specs/tickets.md`, `docs/adr/0001`.

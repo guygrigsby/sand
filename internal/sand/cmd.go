@@ -127,7 +127,7 @@ func newCmd() *cobra.Command {
 		Long: "Reads tickets from a Jira CSV export (Issue key, Summary, Description, by header\n" +
 			"name), or asks for one at the prompt. Each gets a worktree on the box at\n" +
 			"~/projects/<repo>-worktrees/<key>, a branch <prefix>/<key>-<summary>, a\n" +
-			"tickets/<key>/ticket.md and an agent named after a demon or a monster. Then every\n" +
+			"tickets/<key>/ticket.md and an agent named after a creature of Daevabad. Then every\n" +
 			"agent starts at once, each as a unit on the box, writing a PR description when it\n" +
 			"is done. `sand up` opens those as draft PRs. A key already assigned is skipped.",
 		Args: cobra.MaximumNArgs(1),
