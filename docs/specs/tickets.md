@@ -314,6 +314,19 @@ classDiagram
     Assignment *-- "0..1" Withdrawal
 ```
 
+## Inbox
+
+Not an object: the drop point where a ticket CSV waits for the Mac. The run board (sand-ui, on the
+box) writes an uploaded Jira CSV byte for byte to `~/.sand/<owner>/<repo>/inbox/`, named
+`<yyyymmdd-hhmmss>-<name>.csv` in UTC. It writes `<name>.csv.tmp` first and renames it, so a reader
+never sees half a file. The Mac consumes it with `sand new`, through the phase 3 sensor.
+- A consumed CSV moves to `inbox/done/` under the same name.
+- A CSV that does not parse moves to `inbox/rejected/`, with `<name>.error` beside it holding
+  sand's error, which names the bad row.
+
+It sits outside `tickets/` because that directory holds only assignments, one per key. Not built
+yet on the Mac side.
+
 ## Open, not assumed
 
 - Does an agent outlive its assignment? The model keeps the name on the assignment. An agent with
