@@ -107,6 +107,11 @@ diffstat first (`docs/signing.md`), and an event-driven publish has nobody to as
 3. Push unsigned to a draft PR and sign when it goes ready. This needs the pre-push hook bypassed
    for GitHub, and the PR shows unverified commits until then.
 
+Option 1 depends on where the branch came from. Today `--yes` skips nothing for a box branch with
+no PR, because the box put it forward (`docs/workflow.md`). An assignment's branch is one the Mac
+created from a ticket the operator gave it, so the sensor may sign only branches with an
+assignment. A branch the box made by itself still asks.
+
 Recommendation: 1. A draft PR requests no review, so nobody acts on it before the operator
 looks. Option 2 gets the same signature a minute later, from an operator who has not read the
 diff either. The prompt still gates `ready`, the step that asks for review.
