@@ -76,9 +76,13 @@ func reviewPR(args []string, out io.Writer) error {
 	}
 
 	draftPath := reviewDraftPath(cfg.RemoteDir, target)
+	co, err := targetCheckout(cfg, target)
+	if err != nil {
+		return err
+	}
 	var lock *remoteLock
 	if !flagDryRun {
-		lock, err = lockRemote(cfg, targetCheckout(cfg, target), target.Repo)
+		lock, err = lockRemote(cfg, co, target.Repo)
 		if err != nil {
 			return err
 		}

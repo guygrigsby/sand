@@ -273,6 +273,7 @@ func TestUpOpensAnIssueBranchFromItsDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := upCmd()
+	cmd.SetIn(strings.NewReader("y\n")) // a branch with no PR is asked about even under --yes
 	flagYes = true
 	t.Cleanup(func() { flagYes = false })
 	out := captureStdout(t)
@@ -305,6 +306,7 @@ func TestUpOpensAPRForEveryDraft(t *testing.T) {
 	}
 	featureBefore := mustRun(t, dir, "git", "rev-parse", "feature")
 	cmd := upCmd()
+	cmd.SetIn(strings.NewReader("y\n")) // a branch with no PR is asked about even under --yes
 	flagYes = true
 	t.Cleanup(func() { flagYes = false })
 	out := captureStdout(t)
@@ -326,5 +328,119 @@ func TestUpOpensAPRForEveryDraft(t *testing.T) {
 	}
 	if printed := out(); !strings.Contains(printed, "nothing  feature (no PR): no PR draft at") {
 		t.Errorf("summary does not say why feature was left alone:\n%s", printed)
+	}
+}
+
+// A box branch name reaches git argv on the Mac, so one shaped like an option is refused where
+// it enters: `--tags` as a fetch argument imports every box tag.
+func TestBoxBranchesRefusesANameShapedLikeAnOption(t *testing.T) {
+	dir, remote := signRepo(t)
+	harness(t)
+	box, _, _ := boxWithBranches(t, dir, remote, twoPRs)
+	mustRun(t, box, "git", "update-ref", "refs/heads/--tags", "HEAD")
+	evil := filepath.Join(t.TempDir(), "evil")
+	mustRun(t, box, "git", "worktree", "add", "-b", "decoy", evil)
+	mustRun(t, evil, "git", "symbolic-ref", "HEAD", "refs/heads/--tags")
+	cfg, _ := Resolve(flagHost, flagRemoteDir)
+	out := captureStdout(t)
+	got, err := boxBranches(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range got {
+		if b.target.Branch == "--tags" {
+			t.Fatalf("kept a branch named --tags\n%s", out())
+		}
+	}
+}
+
+// Two open PRs from one head is legal on GitHub. Picking the first would post one PR's replies
+// on the other, so the branch fails and names both.
+func TestBoxBranchesRefusesTwoPRsForOneBranch(t *testing.T) {
+	dir, remote := signRepo(t)
+	harness(t)
+	boxWithBranches(t, dir, remote, `[{"number":42,"headRefName":"topic"},{"number":44,"headRefName":"topic"}]`)
+	out := captureStdout(t)
+	var ran []string
+	err := eachBoxPR(func(args []string) error { ran = append(ran, args[0]); return nil })
+	if contains(ran, "42") || contains(ran, "44") {
+		t.Errorf("acted on topic with two PRs: %v", ran)
+	}
+	if err == nil || !strings.Contains(out(), "#42 and #44") {
+		t.Errorf("want topic failed naming both PRs, got %v\n%s", err, out())
+	}
+}
+
+// A draft the box cannot read back is not a missing draft: redrafting would clear one the
+// operator may have edited.
+func TestPRCreateKeepsADraftItCannotRead(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, _ := harness(t)
+	boxWithBranches(t, dir, remote, `[{"number":42,"headRefName":"topic"},{"number":43,"headRefName":"other"}]`)
+	kept := filepath.Join(base, "o", "r", "pr-draft", "feature")
+	if err := os.MkdirAll(kept, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"pr-title.txt": "\n", "pr-description.md": "Hand edited.\n"} {
+		if err := os.WriteFile(filepath.Join(kept, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := prCreateCmd()
+	flagAgent = "/bin/true"
+	captureStdout(t)
+	if err := runPRCreate(cmd); err == nil {
+		t.Error("reported success over a draft it could not read")
+	}
+	if got := read(t, filepath.Join(kept, "pr-description.md")); got != "Hand edited.\n" {
+		t.Errorf("cleared the operator's draft: %q", got)
+	}
+}
+
+// --yes answers for branches the operator already works with. A branch with no PR is one the
+// box put forward, so opening it shows the title and body and asks, whatever --yes says.
+func TestUpAsksBeforeOpeningAPRUnderYes(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, ghLog := harness(t)
+	_, _, other := boxWithBranches(t, dir, remote, `[]`)
+	commit(t, other, "other.txt", "other\n", "other: work")
+	draft := filepath.Join(base, "o", "r", "pr-draft", "other")
+	if err := os.MkdirAll(draft, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"pr-title.txt": "Other work\n", "pr-description.md": "Does the other thing.\n"} {
+		if err := os.WriteFile(filepath.Join(draft, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := upCmd()
+	cmd.SetIn(strings.NewReader("n\n"))
+	flagYes = true
+	t.Cleanup(func() { flagYes = false })
+	out := captureStdout(t)
+	_ = runUp(cmd, nil)
+	if strings.Contains(read(t, ghLog), "pr\ncreate") {
+		t.Errorf("opened a PR the operator declined:\n%s", read(t, ghLog))
+	}
+	if !strings.Contains(out(), "Does the other thing.") {
+		t.Errorf("asked without showing the body:\n%s", out())
+	}
+}
+
+// A lookup that never reached the box must not send an agent to the primary checkout, which has
+// some other branch out.
+func TestTargetCheckoutFailsWhenTheBoxDoesNotAnswer(t *testing.T) {
+	harness(t)
+	ssh := filepath.Join(t.TempDir(), "ssh-down")
+	if err := os.WriteFile(ssh, []byte("#!/bin/sh\nexit 255\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SAND_SSH", ssh)
+	saved := sshBackoff
+	sshBackoff = nil
+	t.Cleanup(func() { sshBackoff = saved })
+	cfg, _ := Resolve(flagHost, flagRemoteDir)
+	if co, err := targetCheckout(cfg, Target{Repo: "r", Branch: "topic"}); err == nil {
+		t.Errorf("gave %+v for an unreachable box", co)
 	}
 }

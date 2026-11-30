@@ -254,6 +254,10 @@ func lineage(g gitCmd, o StatusOpts, s *boxState) {
 	if o.Box == "" || s.Branch == "" || s.Missing || s.Err != nil {
 		return
 	}
+	if !validBranch(s.Branch) {
+		s.DupErr = fmt.Errorf("the box reports its branch as %q, which is not a branch name", s.Branch)
+		return
+	}
 	base := o.Remote + "/" + o.Base
 	if !g.refExists(base) {
 		s.DupErr = fmt.Errorf("no %s here to measure the box's branch against", base)
