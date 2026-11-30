@@ -1,6 +1,7 @@
 package sand
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"errors"
@@ -223,11 +224,19 @@ func draftPR(cfg Config, b boxBranch) (*agentJob, error) {
 		return nil, err
 	}
 	draftDir := target.prDraftPath(cfg.RemoteDir)
-	if _, err := loadPRDraft(cfg, target, true); err == nil {
+	// Only a missing draft is redrafted. One that cannot be read may be one the operator edited,
+	// and redrafting starts by clearing it.
+	switch _, err := loadPRDraft(cfg, target, true); {
+	case err == nil:
 		return nil, fmt.Errorf("%w: a draft is already at %s:%s; `sand up` opens it, or delete it there to draft again",
 			errNothingToDo, cfg.Host, draftDir)
+	case !errors.Is(err, errNothingToDo):
+		return nil, fmt.Errorf("%w\n  fix the draft there, or delete it to draft again", err)
 	}
-	co := targetCheckout(cfg, target)
+	co, err := targetCheckout(cfg, target)
+	if err != nil {
+		return nil, err
+	}
 	base := flagRemote + "/" + flagBase
 	out, err := exec.Command(sshBin(), cfg.Host, "cd -- "+remoteQuote(co.dir)+" && git rev-list --count "+
 		remoteQuote(base)+"..HEAD").Output()
@@ -341,7 +350,8 @@ func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
 			return err
 		}
 		target.Title, description = draft.Title, draft.Body
-		fmt.Printf("Issue:   %s#%d %q\n", target.Slug(), target.Number, target.Title)
+		fmt.Printf("Title:   %q\n", target.Title)
+		fmt.Printf("Body:\n%s\n", indent(firstLines(string(description), 12), "  | "))
 	} else {
 		fmt.Printf("PR:      %s#%d %q\n", target.Slug(), target.Number, target.Title)
 	}
@@ -353,6 +363,12 @@ func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
 	}
 	if flagDryRun {
 		fmt.Println("dry run: nothing gets rewritten, pushed or posted")
+	}
+	// A branch with no PR is one the box put forward, so opening it is asked whatever --yes says:
+	// that flag answers for work the operator already has a PR for.
+	if create && !flagDryRun && !confirm(bufio.NewReader(cmd.InOrStdin()), os.Stdout,
+		fmt.Sprintf("\nSign and push %s and open it as a PR with the title and body above?", branch)) {
+		return fmt.Errorf("%w: not opened", errNothingToDo)
 	}
 
 	fmt.Println("\n1/4 sign")
@@ -509,9 +525,11 @@ func signCmd() *cobra.Command {
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
-				return signBranch(cmd, args[0])
+				return signBranch(cmd, args[0], flagYes)
 			}
-			return eachBoxBranch(cmd, func(b boxBranch) error { return signBranch(cmd, b.target.Branch) })
+			// --yes answers for branches the operator has a PR for. One without is one the box put
+			// forward, so its diffstat is shown and asked about whatever the flag says.
+			return eachBoxBranch(cmd, func(b boxBranch) error { return signBranch(cmd, b.target.Branch, flagYes && b.hasPR) })
 		},
 	}
 	c.Flags().StringVar(&flagRemote, "remote", "origin", "remote to compare against and push to")
@@ -525,13 +543,13 @@ func signCmd() *cobra.Command {
 }
 
 // signBranch signs one named branch, in the local checkout that has it or a temporary one.
-func signBranch(cmd *cobra.Command, branch string) error {
+func signBranch(cmd *cobra.Command, branch string, yes bool) error {
 	boxURL, boxHost, co := thisRepoOnBox(branch)
 	_, err := signWorktree(SignOpts{
 		Branch:            branch,
 		Remote:            flagRemote,
 		Base:              flagBase,
-		Yes:               flagYes,
+		Yes:               yes,
 		Push:              flagPush,
 		DryRun:            flagDryRun,
 		In:                cmd.InOrStdin(),
@@ -828,7 +846,10 @@ func ciTarget(cfg Config, target Target) (*agentJob, error) {
 	}
 
 	ciPath := target.CIPath(cfg.RemoteDir)
-	co := targetCheckout(cfg, target)
+	co, err := targetCheckout(cfg, target)
+	if err != nil {
+		return nil, err
+	}
 	var lock *remoteLock
 	if !flagDryRun {
 		lock, err = lockRemote(cfg, co, target.Repo)
@@ -1225,13 +1246,15 @@ func thisRepoOnBox(branch string) (url, host string, co boxCheckout) {
 		}
 		dir = "projects/" + segment(filepath.Base(strings.TrimSpace(string(top))))
 	}
-	co = boxWorktree(cfg.Host, dir, branch)
+	// An unreachable box gets the primary checkout: the import over the same host stops next,
+	// with its own message, before anything is signed.
+	co, _ = boxWorktree(cfg.Host, dir, branch)
 	return cfg.Host + ":" + co.dir, cfg.Host, co
 }
 
 // targetCheckout is the box checkout an agent for target works in, and so the lock every
 // command touching that target's files takes.
-func targetCheckout(cfg Config, target Target) boxCheckout {
+func targetCheckout(cfg Config, target Target) (boxCheckout, error) {
 	return boxWorktree(cfg.Host, cmp.Or(flagRepoDir, checkoutDir(target)), target.Branch)
 }
 
@@ -1287,7 +1310,10 @@ func pullTarget(cfg Config, target Target) (*agentJob, error) {
 	})
 
 	remotePath := target.RemotePath(cfg.RemoteDir)
-	co := targetCheckout(cfg, target)
+	co, err := targetCheckout(cfg, target)
+	if err != nil {
+		return nil, err
+	}
 
 	// Read what is already on the box so drafts survive a re-pull.
 	var lock *remoteLock
@@ -1456,9 +1482,13 @@ func pushReplies(args []string) error {
 		return err
 	}
 	remotePath := target.RemotePath(cfg.RemoteDir)
+	co, err := targetCheckout(cfg, target)
+	if err != nil {
+		return err
+	}
 	var lock *remoteLock
 	if !flagDryRun {
-		lock, err = lockRemote(cfg, targetCheckout(cfg, target), target.Repo)
+		lock, err = lockRemote(cfg, co, target.Repo)
 		if err != nil {
 			return err
 		}

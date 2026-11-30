@@ -103,7 +103,8 @@ Everything else, with no PR named, works on every branch checked out on the box,
 checkout and its worktrees, which is what makes the commands safe to bind to a key. Your Mac's
 current branch does not matter. One branch failing does not stop the others; the run ends with a
 line per branch, and a failed one says what to fix before running it again. A number or a PR URL
-works on that PR alone.
+works on that PR alone. `--yes` skips the questions only for branches that already have a PR; a
+branch without one shows what would be signed or opened and asks.
 
     sand status                   # where the work is, on all three machines, and what to run next
     sand issue create             # open the issue an existing box agent drafted

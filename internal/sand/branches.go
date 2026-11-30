@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ import (
 type boxBranch struct {
 	target Target // Branch always; Number, Title, URL and HeadSHA only when hasPR
 	hasPR  bool
+	err    error // why this branch cannot be acted on at all, listed as its failure
 }
 
 func (b boxBranch) label() string {
@@ -34,6 +36,12 @@ func (b boxBranch) label() string {
 
 // prArgs is the branch's PR as the argument the single-target commands take.
 func (b boxBranch) prArgs() []string { return []string{strconv.Itoa(b.target.Number)} }
+
+// validBranch reports whether git accepts name as a branch. Box-reported names reach git argv on
+// the Mac, so `--tags` or a refspec reported as a branch would be read as an option or a mapping.
+func validBranch(name string) bool {
+	return exec.Command("git", "check-ref-format", "--branch", name).Run() == nil
+}
 
 func isProtected(branch string) bool {
 	return protectedBranches[branch] || strings.HasPrefix(branch, "release/")
@@ -62,9 +70,15 @@ func boxBranches(cfg Config) ([]boxBranch, error) {
 		HeadRefName string `json:"headRefName"`
 		HeadRefOID  string `json:"headRefOid"`
 	}
-	if err := ghJSON(&prs, "pr", "list", "--repo", repo.Slug(), "--state", "open", "--limit", "200",
+	const limit = 500
+	if err := ghJSON(&prs, "pr", "list", "--repo", repo.Slug(), "--state", "open", "--limit", strconv.Itoa(limit),
 		"--json", "number,title,url,headRefName,headRefOid"); err != nil {
 		return nil, fmt.Errorf("asking GitHub for the open PRs of %s: %w\n  gh auth status    says whether gh is logged in", repo.Slug(), err)
+	}
+	// A full page may be a truncated one, and a branch whose PR fell off the end would read as
+	// having none, which `up` answers by opening a second.
+	if len(prs) == limit {
+		return nil, fmt.Errorf("%s has %d or more open PRs, more than one list can say for sure; name the PR", repo.Slug(), limit)
 	}
 	var out []boxBranch
 	var idle []string
@@ -73,14 +87,25 @@ func boxBranches(cfg Config) ([]boxBranch, error) {
 			idle = append(idle, fmt.Sprintf("  %s: %s", wt.dir, cmp.Or(wt.branch, "detached HEAD")))
 			continue
 		}
+		if !validBranch(wt.branch) {
+			warn(fmt.Sprintf("%s:%s has %q out, which is not a valid branch name; skipped", cfg.Host, wt.dir, wt.branch))
+			continue
+		}
 		b := boxBranch{target: repo}
 		b.target.Branch = wt.branch
+		var numbers []string
 		for _, pr := range prs {
-			if pr.HeadRefName == wt.branch {
-				b.target.Number, b.target.Title, b.target.URL, b.target.HeadSHA = pr.Number, pr.Title, pr.URL, pr.HeadRefOID
-				b.hasPR = true
-				break
+			if pr.HeadRefName != wt.branch {
+				continue
 			}
+			numbers = append(numbers, fmt.Sprintf("#%d", pr.Number))
+			b.target.Number, b.target.Title, b.target.URL, b.target.HeadSHA = pr.Number, pr.Title, pr.URL, pr.HeadRefOID
+			b.hasPR = true
+		}
+		// Two open PRs from one head is legal, and acting on either would post one's replies
+		// on the other.
+		if len(numbers) > 1 {
+			b.err = fmt.Errorf("%s is the head of %s; name the PR to work on", wt.branch, strings.Join(numbers, " and "))
 		}
 		out = append(out, b)
 	}
@@ -134,6 +159,15 @@ func (o *outcomes) err() error {
 	return nil
 }
 
+// firstLines is s cut to its first n lines, saying how many it left out.
+func firstLines(s string, n int) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	if len(lines) <= n {
+		return strings.Join(lines, "\n")
+	}
+	return strings.Join(lines[:n], "\n") + fmt.Sprintf("\n(%d more lines)", len(lines)-n)
+}
+
 func indent(s, by string) string {
 	return by + strings.ReplaceAll(s, "\n", "\n"+by)
 }
@@ -157,6 +191,10 @@ func eachBoxBranch(cmd *cobra.Command, fn func(boxBranch) error) error {
 	var o outcomes
 	for _, b := range branches {
 		fmt.Printf("\n== %s\n", b.label())
+		if b.err != nil {
+			o.add(b.label(), b.err)
+			continue
+		}
 		o.add(b.label(), fn(b))
 	}
 	return o.err()
@@ -223,6 +261,10 @@ func runAgentsFor(cfg Config, branches []boxBranch, prep func(Config, boxBranch)
 	var jobs []*agentJob
 	for _, b := range branches {
 		fmt.Printf("\n== %s\n", b.label())
+		if b.err != nil {
+			o.add(b.label(), b.err)
+			continue
+		}
 		job, err := prep(cfg, b)
 		switch {
 		case err != nil:

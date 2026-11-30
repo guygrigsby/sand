@@ -29,6 +29,18 @@ branch without one.
   one terminal with every line prefixed by its branch. Signing stays one branch at a time: every
   run writes refs in one Mac repo and goes through one gpg agent and one pinentry, so in parallel
   they would fight over both. Replies go out one at a time for GitHub's rate limits (`betweenPosts`).
+- **`--yes` answers only for branches with an open PR.** Those are work the operator is already in
+  a loop with. A branch without one is something the box put forward, and the box is where an
+  agent with its own git config runs. So `sign` shows its diffstat and asks, and `up` shows the
+  PR's title and the start of its body and asks before signing it, whatever `--yes` says. Before
+  this, the default branch was the Mac's own and the operator had chosen it; a security review
+  of the fan-out found that `--yes --push` would sign and publish a branch nobody had looked at.
+- **Box-reported names are checked where they enter.** A branch name from the box reaches git argv
+  on the Mac, and a box can create `refs/heads/--tags`: as a fetch argument it imported every
+  box tag. A name `git check-ref-format --branch` refuses is skipped with a warning. A branch that
+  heads two open PRs fails and names both, since acting on either would post one's replies on the
+  other. A PR list as long as its limit fails too, because a branch whose PR fell off the end
+  would look like one with no PR, and `up` would open a second.
 - **Each branch keeps its own "Proceed?" prompt.** It is an attestation over that branch's
   diffstat (`docs/signing.md`), so one prompt for the whole run would ask the operator to vouch for
   diffs it did not show. One reader of stdin is shared across them, because a reader per prompt
@@ -54,8 +66,11 @@ time, so the branch already names the directory. Two flags with one meaning (`--
 `--worktree`) also had to be mutually exclusive. Revisit this if a box ever needs one branch in two
 checkouts, which git refuses without `--force`.
 
-A box that cannot answer the lookup gets the primary checkout. The next step talks to the same
-host and reports the failure with more context than the lookup has.
+A box that answers without a usable list gets the primary checkout, and the next step reports the
+failure with more context than the lookup has. A box that never answered (ssh exits 255) is a stop
+for every command that starts an agent or takes a lock: the primary checkout has some other branch
+out, and an agent sent there would work on that one. Signing still falls back, because its import
+over the same host stops before anything is rewritten.
 
 Signing never switches the Mac's branch. A named branch that differs from the current one is signed
 in its existing local worktree or in a temporary checkout. Unrelated local branches and uncommitted

@@ -2,6 +2,7 @@ package sand
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -53,9 +54,9 @@ func boxCheckouts(host, repoDir string) ([]worktree, error) {
 		out, err = list()
 	}
 	if exitCode(err) == 255 {
-		return nil, fmt.Errorf("%s did not answer over ssh after %d tries, so there is no way to tell which "+
-			"branches are on it: %v\n  ssh %s true    fails the same way; fix that (network, VPN, ~/.ssh/config) "+
-			"and run this again", host, len(sshBackoff)+1, err, host)
+		return nil, fmt.Errorf("%s %w after %d tries, so there is no way to tell which branches are on it: "+
+			"%v\n  ssh %s true    fails the same way; fix that (network, VPN, ~/.ssh/config) and run this again",
+			host, errBoxUnreachable, len(sshBackoff)+1, err, host)
 	}
 	if err != nil {
 		var stderr string
@@ -72,26 +73,30 @@ func boxCheckouts(host, repoDir string) ([]worktree, error) {
 	return all, nil
 }
 
+// errBoxUnreachable is ssh never reaching the box, as opposed to the box answering.
+var errBoxUnreachable = errors.New("did not answer over ssh")
+
 // boxWorktree returns the box checkout that work on branch happens in: the linked worktree of
 // the checkout at repoDir that has branch checked out, else repoDir itself. Git allows a branch
 // in one worktree at a time, so the branch alone names the directory and nobody has to type a
-// box path. A box that cannot answer gets repoDir: whatever runs there next talks to the same
-// host and reports the failure with its own context.
-func boxWorktree(host, repoDir, branch string) boxCheckout {
+// box path. A box that answers without a usable list gets repoDir: whatever runs there next
+// reports the failure with its own context. A box that never answered is an error, because
+// repoDir has some other branch out, and an agent sent there would work on that one.
+func boxWorktree(host, repoDir, branch string) (boxCheckout, error) {
 	primary := boxCheckout{dir: repoDir}
 	if host == "" || branch == "" {
-		return primary
+		return primary, nil
 	}
 	all, err := boxCheckouts(host, repoDir)
-	if err != nil {
-		return primary
+	if errors.Is(err, errBoxUnreachable) {
+		return primary, err
 	}
 	for i, wt := range all {
 		if i > 0 && wt.branch == branch {
-			return boxCheckout{dir: wt.dir, linked: true}
+			return boxCheckout{dir: wt.dir, linked: true}, nil
 		}
 	}
-	return primary
+	return primary, nil
 }
 
 // The NUL format preserves spaces, quotes and newlines in registered paths.
