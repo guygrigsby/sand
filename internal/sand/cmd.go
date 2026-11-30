@@ -3,6 +3,7 @@ package sand
 import (
 	"bytes"
 	"cmp"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -169,7 +170,7 @@ func prReviewCmd() *cobra.Command {
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error { return runPRReview(args, cmd.OutOrStdout()) },
 	}
-	c.Flags().StringVar(&flagPR, "pr", "", "PR number or URL (default: the PR for the current branch)")
+	c.Flags().StringVar(&flagPR, "pr", "", "PR number or URL (default: every box branch with a PR)")
 	c.Flags().BoolVar(&flagDryRun, "dry-run", false, "validate and print the comments, create no review")
 	return c
 }
@@ -177,17 +178,18 @@ func prReviewCmd() *cobra.Command {
 func prCreateCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "create",
-		Short: "Have the sandbox agent draft, then sign, push and open a PR",
-		Args:  cobra.NoArgs,
+		Short: "Have a sandbox agent draft a PR for every box branch without one",
+		Long: "Starts an agent in the box checkout of every branch that has commits over the base\n" +
+			"and no open PR, all at once, each writing pr-title.txt and pr-description.md. It\n" +
+			"opens nothing: read the drafts, delete any branch's you do not want opened, then\n" +
+			"`sand up` opens a PR for each draft left. A branch that already has a draft keeps it.",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runPRCreate(cmd)
 		},
 	}
 	c.Flags().StringVar(&flagRemote, "remote", "origin", "remote to compare against and push to")
 	c.Flags().StringVar(&flagBase, "base", "main", "base branch on that remote")
-	c.Flags().BoolVarP(&flagYes, "yes", "y", false, "skip the confirmation before rewriting history")
-	c.Flags().BoolVar(&flagOtherAuth, "allow-other-authors", false,
-		"sign commits made by someone other than this machine's git identity")
 	c.Flags().BoolVar(&flagDryRun, "dry-run", false, "show what would run, change nothing anywhere")
 	c.Flags().StringVar(&flagAgent, "agent", "", "agent command to run on the sandbox for this draft")
 	c.Flags().StringVar(&flagRepoDir, "repo-dir", "", "repo checkout on the sandbox (default ~/projects/<repo>)")
@@ -195,31 +197,71 @@ func prCreateCmd() *cobra.Command {
 }
 
 func runPRCreate(cmd *cobra.Command) error {
-	cfg, target, err := setupPRCreate()
+	cfg, err := Resolve(flagHost, flagRemoteDir)
 	if err != nil {
 		return err
 	}
-	issueDir := target.prDraftPath(cfg.RemoteDir)
-	run, err := agentRun(cfg, target, prPrompt(target, issueDir, flagRemote, flagBase))
+	branches, err := boxBranches(cfg)
 	if err != nil {
 		return err
+	}
+	var without []boxBranch
+	for _, b := range branches {
+		if !b.hasPR {
+			without = append(without, b)
+		}
+	}
+	return runAgentsFor(cfg, without, draftPR)
+}
+
+// draftPR readies the agent that writes the branch's PR title and description. It leaves an
+// existing draft alone, since it may have been edited, and skips a branch with nothing to
+// describe yet, since `up` would then open a PR with no commits.
+func draftPR(cfg Config, b boxBranch) (*agentJob, error) {
+	target, err := draftTarget(cfg, b)
+	if err != nil {
+		return nil, err
+	}
+	draftDir := target.prDraftPath(cfg.RemoteDir)
+	if _, err := loadPRDraft(cfg, target, true); err == nil {
+		return nil, fmt.Errorf("%w: a draft is already at %s:%s; `sand up` opens it, or delete it there to draft again",
+			errNothingToDo, cfg.Host, draftDir)
+	}
+	co := targetCheckout(cfg, target)
+	base := flagRemote + "/" + flagBase
+	out, err := exec.Command(sshBin(), cfg.Host, "cd -- "+remoteQuote(co.dir)+" && git rev-list --count "+
+		remoteQuote(base)+"..HEAD").Output()
+	if err != nil {
+		return nil, fmt.Errorf("cannot count the commits %s:%s has over %s, so no draft was started: %v\n"+
+			"  on the box: git -C %s fetch %s", cfg.Host, co.dir, base, err, co.dir, flagRemote)
+	}
+	if strings.TrimSpace(string(out)) == "0" {
+		return nil, fmt.Errorf("%w: no commits over %s yet", errNothingToDo, base)
+	}
+	run, err := agentRun(cfg, target, co, prPrompt(target, draftDir, flagRemote, flagBase))
+	if err != nil {
+		return nil, err
 	}
 	if flagDryRun {
-		fmt.Printf("dry run: would run the agent in %s:%s to write pr-title.txt and pr-description.md\n", cfg.Host, run.Dir)
-		fmt.Println("dry run: would then sign, push and open the PR")
-		return nil
-	}
-	if err := ensureRemoteSkill(cfg, os.Stdout); err != nil {
-		return err
+		fmt.Printf("dry run: would run the agent in %s:%s to write %s/pr-title.txt and pr-description.md\n",
+			cfg.Host, run.Dir, draftDir)
+		return nil, nil
 	}
 	if err := clearPRDraft(cfg, target); err != nil {
-		return err
+		return nil, err
 	}
-	fmt.Printf("starting the agent in %s:%s to draft the PR, Ctrl-C to stop it\n\n", cfg.Host, run.Dir)
-	if err := RunAgent(run); err != nil {
-		return err
-	}
-	return runUpTarget(cmd, nil, &target)
+	return &agentJob{run: run, report: func() error {
+		draft, err := loadPRDraft(cfg, target, true)
+		if errors.Is(err, errNothingToDo) {
+			return fmt.Errorf("the agent exited without writing %s:%s/pr-description.md; what it printed above says why",
+				cfg.Host, draftDir)
+		}
+		if err != nil {
+			return err
+		}
+		fmt.Printf("drafted %q at %s:%s\nread it, then `sand up` opens the PR\n", draft.Title, cfg.Host, draftDir)
+		return nil
+	}}, nil
 }
 
 func upCmd() *cobra.Command {
@@ -238,7 +280,7 @@ func upCmd() *cobra.Command {
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error { return runUp(cmd, args) },
 	}
-	c.Flags().StringVar(&flagPR, "pr", "", "PR number or URL (default: the PR for the current branch)")
+	c.Flags().StringVar(&flagPR, "pr", "", "PR number or URL (default: every box branch with a PR)")
 	c.Flags().StringVar(&flagRemote, "remote", "origin", "remote to compare against and push to")
 	c.Flags().StringVar(&flagBase, "base", "main", "base branch on that remote")
 	c.Flags().BoolVarP(&flagYes, "yes", "y", false, "skip the confirmation before rewriting history")
@@ -252,7 +294,23 @@ func upCmd() *cobra.Command {
 // signing rewrites hashes, the replies quote them, so signing has to be finished and pushed
 // and confirmed by GitHub before a single reply goes out.
 func runUp(cmd *cobra.Command, args []string) error {
-	return runUpTarget(cmd, args, nil)
+	if len(args) > 0 || flagPR != "" {
+		return runUpTarget(cmd, args, nil)
+	}
+	return eachBoxBranch(cmd, func(b boxBranch) error {
+		if b.hasPR {
+			return runUpTarget(cmd, b.prArgs(), nil)
+		}
+		cfg, err := Resolve(flagHost, flagRemoteDir)
+		if err != nil {
+			return err
+		}
+		target, err := draftTarget(cfg, b)
+		if err != nil {
+			return err
+		}
+		return runUpTarget(cmd, nil, &target)
+	})
 }
 
 func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
@@ -261,7 +319,9 @@ func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
 	var create bool
 	var err error
 	if preset == nil {
-		cfg, target, create, err = setupUp(args)
+		if cfg, target, err = setup(args); err == nil {
+			err = target.LoadURL()
+		}
 	} else {
 		cfg, err = Resolve(flagHost, flagRemoteDir)
 		target, create = *preset, true
@@ -296,7 +356,7 @@ func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
 	}
 
 	fmt.Println("\n1/4 sign")
-	boxURL, boxHost, boxDir := thisRepoOnBox(branch)
+	boxURL, boxHost, boxCo := thisRepoOnBox(branch)
 	res, err := signWorktree(SignOpts{
 		Branch:            branch,
 		Remote:            flagRemote,
@@ -305,7 +365,7 @@ func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
 		AllowOtherAuthors: flagOtherAuth,
 		Box:               boxURL,
 		BoxHost:           boxHost,
-		BoxDir:            boxDir,
+		BoxDir:            boxCo.dir,
 		// sign pushes what it rewrote, and a fully-signed branch the remote is behind; step 2
 		// is what proves the remote agrees, and pushes only if something declined to.
 		Push:   !flagDryRun,
@@ -371,7 +431,12 @@ func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
 		return nil
 	}
 	fmt.Println("\n4/4 replies")
-	return runPush(args)
+	// A round can be CI fixes alone, with no review pulled at all.
+	if err := pushReplies(args); !errors.Is(err, errNothingToDo) {
+		return err
+	}
+	fmt.Println("  no review threads pulled")
+	return nil
 }
 
 // ensurePushed gets the branch to the remote and proves it landed, rather than trusting that
@@ -439,33 +504,14 @@ func signCmd() *cobra.Command {
 			"signature, preserving the commit graph including merges. Verifies that every\n" +
 			"rewritten commit is signed and that none went missing before offering to push.\n" +
 			"Leaves a recovery branch behind either way.\n\n" +
-			"Branch defaults to the current one, and is refused if it is main, master,\n" +
-			"develop, trunk or release/*.",
+			"With no branch, signs every branch checked out on the box in turn. A named branch\n" +
+			"is refused if it is main, master, develop, trunk or release/*.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			branch := currentBranch()
 			if len(args) > 0 {
-				branch = args[0]
+				return signBranch(cmd, args[0])
 			}
-			boxURL, boxHost, boxDir := thisRepoOnBox(branch)
-			o := SignOpts{
-				Remote:            flagRemote,
-				Base:              flagBase,
-				Yes:               flagYes,
-				Push:              flagPush,
-				DryRun:            flagDryRun,
-				In:                cmd.InOrStdin(),
-				Out:               cmd.OutOrStdout(),
-				AllowOtherAuthors: flagOtherAuth,
-				Box:               boxURL,
-				BoxHost:           boxHost,
-				BoxDir:            boxDir,
-			}
-			if len(args) > 0 {
-				o.Branch = args[0]
-			}
-			_, err := signWorktree(o)
-			return err
+			return eachBoxBranch(cmd, func(b boxBranch) error { return signBranch(cmd, b.target.Branch) })
 		},
 	}
 	c.Flags().StringVar(&flagRemote, "remote", "origin", "remote to compare against and push to")
@@ -478,6 +524,26 @@ func signCmd() *cobra.Command {
 	return c
 }
 
+// signBranch signs one named branch, in the local checkout that has it or a temporary one.
+func signBranch(cmd *cobra.Command, branch string) error {
+	boxURL, boxHost, co := thisRepoOnBox(branch)
+	_, err := signWorktree(SignOpts{
+		Branch:            branch,
+		Remote:            flagRemote,
+		Base:              flagBase,
+		Yes:               flagYes,
+		Push:              flagPush,
+		DryRun:            flagDryRun,
+		In:                cmd.InOrStdin(),
+		Out:               cmd.OutOrStdout(),
+		AllowOtherAuthors: flagOtherAuth,
+		Box:               boxURL,
+		BoxHost:           boxHost,
+		BoxDir:            co.dir,
+	})
+	return err
+}
+
 func statusCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "status [pr-number|pr-url]",
@@ -486,53 +552,43 @@ func statusCmd() *cobra.Command {
 			"Changes nothing anywhere. It does fetch: from the remote, so every count is\n" +
 			"measured against current refs, and from the box into FETCH_HEAD, because\n" +
 			"whether its commits are copies of pushed ones is a question about trees.\n\n" +
-			"A branch with no open PR is fine; the GitHub half is simply skipped.",
+			"With no PR named it reports every branch checked out on the box. A branch with no\n" +
+			"open PR is fine; the GitHub half is simply skipped.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, target, hasPR, err := setupStatus(args)
+			if len(args) == 0 && flagPR == "" {
+				return eachBoxBranch(cmd, func(b boxBranch) error { return statusOf(cmd, b.target, b.hasPR) })
+			}
+			_, target, err := setup(args)
+			if err == nil {
+				err = target.LoadURL()
+			}
 			if err != nil {
 				return err
 			}
-			boxURL, _, boxDir := thisRepoOnBox(target.Branch)
-			return Status(StatusOpts{
-				Cfg: cfg, Target: target, HasPR: hasPR,
-				Remote: flagRemote, Base: flagBase,
-				Box: boxURL, RepoDir: boxDir,
-				Out: cmd.OutOrStdout(),
-			})
+			return statusOf(cmd, target, true)
 		},
 	}
-	c.Flags().StringVar(&flagPR, "pr", "", "PR number or URL (default: the PR for the current branch)")
+	c.Flags().StringVar(&flagPR, "pr", "", "PR number or URL (default: every box branch with a PR)")
 	c.Flags().StringVar(&flagRemote, "remote", "origin", "remote to measure against")
 	c.Flags().StringVar(&flagBase, "base", "main", "base branch on that remote")
 	c.Flags().StringVar(&flagRepoDir, "repo-dir", "", "the repo checkout on the box (default ~/projects/<repo>)")
 	return c
 }
 
-// setupStatus is setup for a command that must survive there being no PR. Every other command
-// here acts on one and can insist; status is the one you run to find out what state you are in,
-// including "the branch exists and nothing has been opened for it yet".
-func setupStatus(args []string) (Config, Target, bool, error) {
+// statusOf reports one branch, its PR's half skipped when it has none.
+func statusOf(cmd *cobra.Command, target Target, hasPR bool) error {
 	cfg, err := Resolve(flagHost, flagRemoteDir)
 	if err != nil {
-		return cfg, Target{}, false, err
+		return err
 	}
-	arg, err := prArg(args)
-	if err != nil {
-		return cfg, Target{}, false, err
-	}
-	if arg != "" {
-		target, err := ResolveTarget(arg)
-		if err != nil {
-			return cfg, Target{}, false, err
-		}
-		if err := target.LoadURL(); err != nil {
-			return cfg, Target{}, false, err
-		}
-		return cfg, target, true, nil
-	}
-	target, found, err := currentBranchPR()
-	return cfg, target, found, err
+	boxURL, _, co := thisRepoOnBox(target.Branch)
+	return Status(StatusOpts{
+		Cfg: cfg, Target: target, HasPR: hasPR,
+		Remote: flagRemote, Base: flagBase,
+		Box: boxURL, RepoDir: co.dir, Lock: co.lock(cfg.RemoteDir, target.Repo),
+		Out: cmd.OutOrStdout(),
+	})
 }
 
 func skillCmd() *cobra.Command {
@@ -686,7 +742,7 @@ func commentsCmd() *cobra.Command {
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error { return runPull(args) },
 	}
-	pull.Flags().StringVar(&flagPR, "pr", "", "PR number or URL (default: the PR for the current branch)")
+	pull.Flags().StringVar(&flagPR, "pr", "", "PR number or URL (default: every box branch with a PR)")
 	pull.Flags().BoolVar(&flagAll, "all", false, "include threads already resolved on GitHub")
 	pull.Flags().BoolVar(&flagDryRun, "dry-run", false, "show what would be written, send nothing")
 	pull.Flags().BoolVar(&flagNoAgent, "no-agent", false, "write the files and stop, starting nothing on the box")
@@ -705,7 +761,7 @@ func commentsCmd() *cobra.Command {
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error { return runPush(args) },
 	}
-	push.Flags().StringVar(&flagPR, "pr", "", "PR number or URL (default: the PR for the current branch)")
+	push.Flags().StringVar(&flagPR, "pr", "", "PR number or URL (default: every box branch with a PR)")
 	push.Flags().StringVar(&flagRemote, "remote", "origin", "remote whose copy of the branch the commit hashes must match")
 	push.Flags().BoolVar(&flagDryRun, "dry-run", false, "print the replies that would be posted, post nothing")
 
@@ -737,7 +793,7 @@ func ciCmd() *cobra.Command {
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error { return runCIPull(args) },
 	}
-	pull.Flags().StringVar(&flagPR, "pr", "", "PR number or URL (default: the PR for the current branch)")
+	pull.Flags().StringVar(&flagPR, "pr", "", "PR number or URL (default: every box branch with a PR)")
 	pull.Flags().BoolVar(&flagAll, "all", false, "list the passing and pending checks in index.md too")
 	pull.Flags().IntVar(&flagLogLines, "log-lines", defaultLogLines, "lines of each failed log to keep, from the end")
 	pull.Flags().BoolVar(&flagDryRun, "dry-run", false, "show what would be written, send nothing")
@@ -749,18 +805,17 @@ func ciCmd() *cobra.Command {
 	return c
 }
 
-func runCIPull(args []string) error {
-	cfg, target, err := setup(args)
-	if err != nil {
-		return err
-	}
+func runCIPull(args []string) error { return runAgentCommand(args, ciTarget) }
+
+// ciTarget writes the PR's failing checks to the box and readies the agent that fixes them.
+func ciTarget(cfg Config, target Target) (*agentJob, error) {
 	if err := target.LoadURL(); err != nil {
-		return err
+		return nil, err
 	}
 
 	checks, err := FetchChecks(target)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	failing := map[string]Check{}
 	var others []Check
@@ -773,11 +828,12 @@ func runCIPull(args []string) error {
 	}
 
 	ciPath := target.CIPath(cfg.RemoteDir)
+	co := targetCheckout(cfg, target)
 	var lock *remoteLock
 	if !flagDryRun {
-		lock, err = lockRemote(cfg, target.Repo)
+		lock, err = lockRemote(cfg, co, target.Repo)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		defer lock.Close()
 	}
@@ -785,12 +841,12 @@ func runCIPull(args []string) error {
 	// Read what is on the box first, so notes written there survive a re-pull.
 	existingDir, err := fetchDir(cfg.Host, ciPath)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer os.RemoveAll(existingDir)
 	onBox, err := loadCIFiles(existingDir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	files := make([]CIFailure, 0, len(failing)+len(onBox))
@@ -815,7 +871,7 @@ func runCIPull(args []string) error {
 
 	outDir, err := os.MkdirTemp("", "sand-ci-")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer os.RemoveAll(outDir)
 
@@ -839,14 +895,14 @@ func runCIPull(args []string) error {
 		}
 		body, err := f.Render()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if names[f.Filename()] {
-			return fmt.Errorf("checks share file %s; refusing to overwrite a failure report", f.Filename())
+			return nil, fmt.Errorf("checks share file %s; refusing to overwrite a failure report", f.Filename())
 		}
 		names[f.Filename()] = true
 		if err := os.WriteFile(filepath.Join(outDir, f.Filename()), []byte(body), 0o644); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	listed := others
@@ -855,7 +911,7 @@ func runCIPull(args []string) error {
 	}
 	index := RenderCIIndex(target, files, listed, time.Now().Format(time.RFC3339))
 	if err := os.WriteFile(filepath.Join(outDir, "index.md"), []byte(index), 0o644); err != nil {
-		return err
+		return nil, err
 	}
 
 	fmt.Printf("%s#%d %q: %d failing check(s) of %d — %d to fix, %d already worked on\n",
@@ -870,8 +926,8 @@ func runCIPull(args []string) error {
 	start := !flagNoAgent && pending > 0
 	var run AgentRun
 	if start {
-		if run, err = agentRun(cfg, target, ciPrompt(target, ciPath, pending)); err != nil {
-			return err
+		if run, err = agentRun(cfg, target, co, ciPrompt(target, ciPath, pending)); err != nil {
+			return nil, err
 		}
 	}
 
@@ -881,36 +937,32 @@ func runCIPull(args []string) error {
 			fmt.Printf("dry run: would run in %s:%s\n  %s <prompt>\n",
 				cfg.Host, run.Dir, strings.Join(run.Command, " "))
 		}
-		return nil
+		return nil, nil
 	}
 	if err := lock.check(); err != nil {
-		return err
+		return nil, err
 	}
 	if err := sendDir(cfg.Host, outDir, ciPath); err != nil {
-		return err
+		return nil, err
 	}
 	if err := lock.Close(); err != nil {
-		return err
+		return nil, err
 	}
 	fmt.Printf("→ %s:%s (start at index.md)\n", cfg.Host, ciPath)
 	if !start {
 		if !flagNoAgent && pending == 0 {
 			fmt.Println("nothing to fix, so no agent started")
 		}
-		return nil
+		return nil, nil
 	}
-
-	if err := ensureRemoteSkill(cfg, os.Stdout); err != nil {
-		return err
-	}
-	fmt.Printf("\nstarting the agent in %s:%s, Ctrl-C to stop it\n\n", cfg.Host, run.Dir)
-	agentErr := RunAgent(run)
 	// Either way: an agent that died halfway may still have fixed most of them, and which
 	// ones is the difference between re-running and reading the files by hand.
-	if err := reportCIProgress(cfg, ciPath); err != nil {
-		warn(fmt.Sprintf("could not read the checks back: %v", err))
-	}
-	return agentErr
+	return &agentJob{run: run, report: func() error {
+		if err := reportCIProgress(cfg, ciPath); err != nil {
+			warn(fmt.Sprintf("could not read the checks back: %v", err))
+		}
+		return nil
+	}}, nil
 }
 
 // hintAll is the difference between "the PR is green" and "gh answered with nothing", which
@@ -1160,27 +1212,33 @@ func warn(msg string) { fmt.Fprintln(os.Stderr, "sand: warning:", msg) }
 // command in here that needs nothing from GitHub, and asking it for a name this machine already
 // knows would make a missing token break history rewriting. All three are empty when there is no
 // configured host or this is not a checkout, which alignBox reports rather than guessing at a box.
-func thisRepoOnBox(branch string) (url, host, dir string) {
+func thisRepoOnBox(branch string) (url, host string, co boxCheckout) {
 	cfg, err := Resolve(flagHost, flagRemoteDir)
 	if err != nil {
-		return "", "", ""
+		return "", "", co
 	}
-	dir = flagRepoDir
+	dir := flagRepoDir
 	if dir == "" {
 		top, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
 		if err != nil {
-			return "", "", ""
+			return "", "", co
 		}
 		dir = "projects/" + segment(filepath.Base(strings.TrimSpace(string(top))))
 	}
-	dir = boxWorktree(cfg.Host, dir, branch)
-	return cfg.Host + ":" + dir, cfg.Host, dir
+	co = boxWorktree(cfg.Host, dir, branch)
+	return cfg.Host + ":" + co.dir, cfg.Host, co
+}
+
+// targetCheckout is the box checkout an agent for target works in, and so the lock every
+// command touching that target's files takes.
+func targetCheckout(cfg Config, target Target) boxCheckout {
+	return boxWorktree(cfg.Host, cmp.Or(flagRepoDir, checkoutDir(target)), target.Branch)
 }
 
 // agentRun is the agent both pulls start: same box, same checkout, same lock, only the prompt
 // differs. One place, because the lock is the part that must not vary — two pulls that named
 // it differently would each think they were the only agent in the tree.
-func agentRun(cfg Config, target Target, prompt string) (AgentRun, error) {
+func agentRun(cfg Config, target Target, co boxCheckout, prompt string) (AgentRun, error) {
 	argv := strings.Fields(flagAgent)
 	if len(argv) == 0 {
 		var err error
@@ -1188,26 +1246,23 @@ func agentRun(cfg Config, target Target, prompt string) (AgentRun, error) {
 			return AgentRun{}, err
 		}
 	}
-	dir := boxWorktree(cfg.Host, cmp.Or(flagRepoDir, checkoutDir(target)), target.Branch)
 	return AgentRun{
 		Host:    cfg.Host,
-		Dir:     dir,
-		Lock:    agentLock(cfg.RemoteDir, target.Repo),
+		Dir:     co.dir,
+		Lock:    co.lock(cfg.RemoteDir, target.Repo),
 		Command: argv,
 		Prompt:  prompt,
 		Out:     os.Stdout,
 	}, nil
 }
 
-func runPull(args []string) error {
-	cfg, target, err := setup(args)
-	if err != nil {
-		return err
-	}
+func runPull(args []string) error { return runAgentCommand(args, pullTarget) }
 
+// pullTarget writes the PR's review threads to the box and readies the agent that works them.
+func pullTarget(cfg Config, target Target) (*agentJob, error) {
 	threads, reviews, err := Fetch(&target, warn)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !flagAll {
 		kept := threads[:0]
@@ -1232,31 +1287,32 @@ func runPull(args []string) error {
 	})
 
 	remotePath := target.RemotePath(cfg.RemoteDir)
+	co := targetCheckout(cfg, target)
 
 	// Read what is already on the box so drafts survive a re-pull.
 	var lock *remoteLock
 	if !flagDryRun {
-		lock, err = lockRemote(cfg, target.Repo)
+		lock, err = lockRemote(cfg, co, target.Repo)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		defer lock.Close()
 	}
 	existingDir, err := fetchDir(cfg.Host, remotePath)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer os.RemoveAll(existingDir)
 	onBox, _, err := loadThreadFiles(existingDir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	existing := byCommentID(onBox)
 	unseen := unseenReviews(reviews, existingDir)
 
 	outDir, err := os.MkdirTemp("", "sand-pull-")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer os.RemoveAll(outDir)
 
@@ -1275,15 +1331,15 @@ func runPull(args []string) error {
 		}
 		body, err := t.Render()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if err := os.WriteFile(filepath.Join(outDir, t.Filename()), []byte(body), 0o644); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	index := RenderIndex(target, threads, reviews, time.Now().Format(time.RFC3339))
 	if err := os.WriteFile(filepath.Join(outDir, "index.md"), []byte(index), 0o644); err != nil {
-		return err
+		return nil, err
 	}
 
 	// Review summaries are counted out loud because they are the only feedback a PR can carry
@@ -1307,8 +1363,8 @@ func runPull(args []string) error {
 	start := !flagNoAgent && (pending > 0 || unseen > 0)
 	var run AgentRun
 	if start {
-		if run, err = agentRun(cfg, target, agentPrompt(target, remotePath, pending, unseen)); err != nil {
-			return err
+		if run, err = agentRun(cfg, target, co, agentPrompt(target, remotePath, pending, unseen)); err != nil {
+			return nil, err
 		}
 	}
 
@@ -1318,37 +1374,32 @@ func runPull(args []string) error {
 			fmt.Printf("dry run: would run in %s:%s\n  %s <prompt>\n",
 				cfg.Host, run.Dir, strings.Join(run.Command, " "))
 		}
-		return nil
+		return nil, nil
 	}
 	if err := lock.check(); err != nil {
-		return err
+		return nil, err
 	}
 	if err := sendDir(cfg.Host, outDir, remotePath); err != nil {
-		return err
+		return nil, err
 	}
 	if err := lock.Close(); err != nil {
-		return err
+		return nil, err
 	}
 	fmt.Printf("→ %s:%s (start at index.md)\n", cfg.Host, remotePath)
 	if !start {
-		if flagNoAgent {
-			return nil
+		if !flagNoAgent {
+			fmt.Println("nothing pending, so no agent started")
 		}
-		fmt.Println("nothing pending, so no agent started")
+		return nil, nil
+	}
+	// Report whatever the agent's outcome: it may have answered most of the threads before it
+	// died, and knowing which is the difference between re-running and reading them by hand.
+	return &agentJob{run: run, report: func() error {
+		if err := reportProgress(cfg, target, remotePath); err != nil {
+			warn(fmt.Sprintf("could not read the threads back: %v", err))
+		}
 		return nil
-	}
-
-	if err := ensureRemoteSkill(cfg, os.Stdout); err != nil {
-		return err
-	}
-	fmt.Printf("\nstarting the agent in %s:%s, Ctrl-C to stop it\n\n", cfg.Host, run.Dir)
-	agentErr := RunAgent(run)
-	// Report either way: the agent may have answered most of the threads before it died,
-	// and knowing which is the difference between re-running and reading them by hand.
-	if err := reportProgress(cfg, target, remotePath); err != nil {
-		warn(fmt.Sprintf("could not read the threads back: %v", err))
-	}
-	return agentErr
+	}}, nil
 }
 
 // reportProgress says which threads came back answered, and what to run next. This is the
@@ -1389,6 +1440,14 @@ func reportProgress(cfg Config, target Target, remotePath string) error {
 }
 
 func runPush(args []string) error {
+	if len(args) > 0 || flagPR != "" {
+		return pushReplies(args)
+	}
+	return eachBoxPR(pushReplies)
+}
+
+// pushReplies posts one PR's drafted replies.
+func pushReplies(args []string) error {
 	cfg, target, err := setup(args)
 	if err != nil {
 		return err
@@ -1399,7 +1458,7 @@ func runPush(args []string) error {
 	remotePath := target.RemotePath(cfg.RemoteDir)
 	var lock *remoteLock
 	if !flagDryRun {
-		lock, err = lockRemote(cfg, target.Repo)
+		lock, err = lockRemote(cfg, targetCheckout(cfg, target), target.Repo)
 		if err != nil {
 			return err
 		}
@@ -1424,7 +1483,7 @@ func runPush(args []string) error {
 		return err
 	}
 	if len(files)+failed == 0 {
-		return fmt.Errorf("nothing at %s:%s — run `sand comments pull` first", cfg.Host, remotePath)
+		return fmt.Errorf("%w: no threads at %s:%s; `sand comments pull` pulls them first", errNothingToDo, cfg.Host, remotePath)
 	}
 
 	// Every reply quotes the commit that fixed the thread, and signing the branch rewrites

@@ -18,7 +18,7 @@ func TestSynchronizationRefusesActiveAgent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			base, ghLog := harness(t)
 			captureStdout(t)
-			if err := runPull(nil); err != nil {
+			if err := runPull(pr42); err != nil {
 				t.Fatal(err)
 			}
 			p := filepath.Join(base, "o", "r", "pr-42", "c-2043881.md")
@@ -55,7 +55,7 @@ func TestSynchronizationRefusesActiveAgent(t *testing.T) {
 func TestPushPreservesUnrelatedCIFiles(t *testing.T) {
 	remoteBase, _ := harness(t)
 	captureStdout(t)
-	if err := runPull(nil); err != nil {
+	if err := runPull(pr42); err != nil {
 		t.Fatal(err)
 	}
 	prDir := filepath.Join(remoteBase, "o", "r", "pr-42")
@@ -78,7 +78,7 @@ func TestPushPreservesUnrelatedCIFiles(t *testing.T) {
 	if err := os.WriteFile(ghPath, []byte(stub), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := runPush(nil); err != nil {
+	if err := runPush(pr42); err != nil {
 		t.Fatal(err)
 	}
 	if got := read(t, notes); got != "new agent notes\n" {
@@ -96,7 +96,7 @@ func TestSynchronizationHoldsLockThroughFileTransfer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			base, _ := harness(t)
 			captureStdout(t)
-			if err := runPull(nil); err != nil {
+			if err := runPull(pr42); err != nil {
 				t.Fatal(err)
 			}
 			p := filepath.Join(base, "o", "r", "pr-42", "c-2043881.md")
@@ -131,7 +131,7 @@ exec /bin/sh -c "$*"
 func TestSendDirSweepsAppleDoubleFiles(t *testing.T) {
 	base, _ := harness(t)
 	captureStdout(t)
-	if err := runPull(nil); err != nil {
+	if err := runPull(pr42); err != nil {
 		t.Fatal(err)
 	}
 	prDir := filepath.Join(base, "o", "r", "pr-42")
@@ -144,7 +144,7 @@ func TestSendDirSweepsAppleDoubleFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := runPull(nil); err != nil {
+	if err := runPull(pr42); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range junk {
@@ -159,7 +159,7 @@ func TestSendDirSweepsAppleDoubleFiles(t *testing.T) {
 
 func TestRemoteLockReportsLostConnection(t *testing.T) {
 	base, _ := harness(t)
-	lock, err := lockRemote(Config{Host: "box", RemoteDir: base}, "r")
+	lock, err := lockRemote(Config{Host: "box", RemoteDir: base}, boxCheckout{dir: "projects/r"}, "r")
 	if err != nil {
 		t.Fatal(err)
 	}

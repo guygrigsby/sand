@@ -1,7 +1,7 @@
 # PR review comments: `sand pr review`, `sand comments pull` / `push`
 
 Pull starts its agent in the box worktree for the PR's branch, else the primary checkout
-(`docs/workflow.md`). PR files keep their paths and the repo lock because worktrees share the drafts.
+(`docs/workflow.md`). PR files keep their paths; the lock is the checkout's, below.
 
 ## New comments: `sand pr review`
 
@@ -64,8 +64,14 @@ Two agents in one checkout is not a race to lose, it is a corrupted working tree
 same files, commit over each other and answer the same thread twice. It is also easy to cause,
 since `pull` is one command per PR, two PRs share a repo, and an operator who thinks a run has
 stalled re-runs it. A missing `flock` on the box is a stop, not a fallback to running unlocked.
-The lock is keyed by repo rather than by the checkout path, so two `--repo-dir` runs of one repo
-wait on each other: over-locking costs a wait, under-locking costs the tree. `flock -n` is
+The primary checkout's lock is keyed by repo rather than by its path, so two `--repo-dir` runs of
+one repo wait on each other: over-locking costs a wait, under-locking costs the tree. A linked
+worktree gets `<repo>@<path>.lock`, from the absolute path git reports for it, so one tree cannot
+be named two ways. It used to share the repo lock, and that made running every PR's agent at once
+impossible: the second agent found the lock taken while working in a different tree. Every PR's
+files are in their own `pr-<n>/`, and a branch is in one worktree, so the per-tree lock still
+covers the same drafts the shared one did. Every branch with no linked worktree resolves to the
+primary checkout, and they still share its one lock. `flock -n` is
 silent on failure, so the remote line uses exit codes (111 taken, 112 no checkout, 113 no flock,
 114 no harness) and `RunAgent` turns them into the message.
 
@@ -93,16 +99,13 @@ snapshot used to replace unrelated CI notes written while replies were being pos
   that is installed. Guessing more paths (a node version directory, a pyenv shim) is guessing at
   another machine's install, which is what the message is for.
 
-PR defaults to the one for the Mac's current branch; a number or a PR URL overrides.
+With no PR named, pull and push work on every box branch with an open PR (`docs/workflow.md`);
+pulls start all their agents at once. A number or a PR URL works on that PR alone.
 
-**Which PR the current branch has is asked by repo and head, never guessed from the remotes.**
-`gh pr view` with no argument works the head repo out of the local remotes, and the box is one of
-them: in another repo it read `box:projects/other` as owner `projects`, looked for a
-head of `projects:<branch>`, and reported no open PR for a branch whose PR was open. `sand
-comments pull`, `ci pull` and `comments push` all entered through that, while `status` and `up`
-were fine, because they went through `currentBranchPR`, which passes `--repo` and `--head`.
-`ResolveTarget` now calls the same function: one implementation, and nothing about the ring's own
-remotes can change the answer.
+**Which PR a branch has is asked by repo, never guessed from the remotes.** `gh pr view` with no
+argument works the head repo out of the local remotes, and the box is one of them: in another
+repo it read `box:projects/other` as owner `projects`, looked for a head of `projects:<branch>`,
+and reported no open PR for a branch whose PR was open. The one list of open PRs passes `--repo`.
 
 ## Things that are the way they are on purpose
 
