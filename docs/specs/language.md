@@ -1,3 +1,68 @@
-| Term | Meaning |
-|---|---|
-| Worktree | A Git checkout with its own directory, index and checked-out branch. |
+# Context map: sand
+
+## Ubiquitous language
+
+| Term | Means | Lives in |
+|------|-------|----------|
+| Ticket | A Jira issue as sand received it: its key, summary and description. Sand never changes it. | Sand |
+| Ticket key | The Jira key, `PLAT-123`. Names the ticket's directory and its branch. | Sand |
+| Assignment | One ticket that one agent works, in one worktree on one branch, until it is withdrawn. | Sand |
+| Agent | The named worker on an assignment, `ada`. The name is how the operator and the orchestrator address it. | Sand |
+| Run | One harness process the box supervises for an assignment: the first work, a review round, a CI round or a description. | Sand |
+| Run end | The fact that a run stopped, and how: finished, failed, stopped or lost. | Sand |
+| Harness | The agent CLI a run starts: `claude` or `pi`. | Sand |
+| Session | The harness's conversation for a run, by the id sand gives it. Resuming a run continues its session. | Sand |
+| Worktree | A Git checkout with its own directory, index and checked-out branch. On the box, each assignment has its own linked worktree. | Sand |
+| Primary checkout | `~/projects/<repo>` on the box, the repo's first worktree. Assignments do not run there. | Sand |
+| PR description | The title and body files an agent writes for its branch's pull request. | Sand |
+| Publication | The fact that the Mac signed and pushed the branch and opened its draft PR. | Sand |
+| Withdrawal | The fact that the operator ended an assignment before or after publication. | Sand |
+| Orchestrator | The Claude Code session on the box that the operator talks to about every assignment. An actor, not an object. | Sand |
+| Box | The sandbox host: worktrees, runs, the orchestrator. No key, no `gh`, no token. | Sand |
+| Mac | The operator's machine: Jira input, signing, pushing, opening PRs. | Sand |
+
+## Contexts
+
+| Context | Subdomain | About |
+|---------|-----------|-------|
+| Sand | core | Tickets worked by agents on the box into signed draft PRs from the Mac |
+| Jira | generic, external | Where tickets are written. Reached only through a CSV export or a paste |
+| GitHub | generic, external | Pull requests, reviews, checks. Reached only through `gh` on the Mac |
+| Harness | generic, external | `claude` and `pi`, started headless on the box |
+| systemd | generic, external | Supervises runs on the box as `--user` units |
+
+Inside Sand, groupings, one language throughout:
+
+| Grouping | Owns |
+|----------|------|
+| Work, on the box | Assignment, Run, Run end, PR description, Withdrawal |
+| Publishing, on the Mac | Publication; the existing sign, push and review loop (`docs/ring.md`) |
+
+## Relationships
+
+| Upstream | Downstream | Pattern | Notes |
+|----------|-----------|---------|-------|
+| Jira | Sand | ACL | The ticket parser on the Mac maps CSV columns or a paste to Ticket. No Jira credential exists anywhere. |
+| GitHub | Sand | ACL | `gh.go`. `gh` types never leave it. |
+| Harness | Sand | ACL | The harness table (`skill.go`) maps a run to argv, its session flag and its output stream. |
+| systemd | Sand | ACL | The box run script maps a run to a transient unit and a unit's exit to a run end. |
+
+## Ambiguous terms
+
+| Term | Meaning A | Meaning B | Resolution |
+|------|-----------|-----------|------------|
+| "draft" | GitHub: a PR in draft state | Code today: the title and body files (`prDraft`, `pr-draft/`) | The files are the PR description. "Draft" means only the GitHub state. Code renames when this lands. |
+| "issue" | GitHub issue (`sand new <n>`, `issue-<n>/`) | Jira ticket | A Jira one is a ticket. "Issue" keeps meaning GitHub's. |
+| "agent" | Code today: one harness process (`AgentRun`) | The named worker | The process is a run. The agent is the name on the assignment. |
+
+## Stored and derived
+
+- Stored: the ticket as received, verbatim. The assignment's agent name, branch, worktree and base commit. Each run and each run end. The PR description. The publication and the withdrawal.
+- Stored deliberately: the branch name. It derives from the ticket's summary, which can change in Jira, and the branch must not.
+- Derived, never stored: the assignment's state (from its runs, run ends, publication and withdrawal). Whether a run is still going (a run with no run end, checked against its unit). The agent's current activity (the tail of the run's log).
+
+## Still open
+
+- Does an agent outlive its assignment, with its own history, or is the name only the assignment's label?
+- Where do agent names come from: a fixed list, the operator, or generated?
+- How many runs may go at once on the box before the rest queue?
