@@ -318,11 +318,13 @@ classDiagram
 
 Not an object: the drop point where a ticket CSV waits for the Mac. The run board (sand-ui, on the
 box) writes an uploaded Jira CSV byte for byte to `~/.sand/<owner>/<repo>/inbox/`, named
-`<yyyymmdd-hhmmss>-<name>.csv` in UTC. It writes `<name>.csv.tmp` first and renames it, so a reader
-never sees half a file. The Mac consumes it with `sand new`, through the phase 3 sensor.
-- A consumed CSV moves to `inbox/done/` under the same name.
-- A CSV that does not parse moves to `inbox/rejected/`, with `<name>.error` beside it holding
-  sand's error, which names the bad row.
+`<yyyymmdd-hhmmss>-<name>.csv` in UTC; call that file name F, as in `20261130-213401-tickets.csv`.
+It writes `F.tmp` first and renames it to F, so a reader never sees half a file and never reads a
+`.tmp`. The Mac consumes it with `sand new`, through the phase 3 sensor.
+- A consumed CSV moves to `inbox/done/F`.
+- A CSV that does not parse moves to `inbox/rejected/F`, with `inbox/rejected/F.error` beside it,
+  as in `20261130-213401-tickets.csv.error`. The error file holds sand's error, which names the
+  bad row.
 
 It sits outside `tickets/` because that directory holds only assignments, one per key. Not built
 yet on the Mac side.
@@ -335,8 +337,8 @@ agents. The Mac's consumer therefore assigns nothing on its own:
 - It reads only real `<owner>/<repo>` directories and skips a symlinked repo or inbox, so one CSV
   cannot start agents in two repos.
 
-A CSV the operator declines moves to `inbox/rejected/`, with `declined by the operator` as its
-`.error`.
+A CSV the operator declines moves to `inbox/rejected/F`, with `declined by the operator` in
+`F.error`.
 
 ## Open, not assumed
 
