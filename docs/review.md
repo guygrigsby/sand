@@ -92,7 +92,13 @@ stale, the same reason the skill comes from the Mac's binary.
 - **The outcome is finished, failed, stopped or lost.** `systemctl stop` is told apart from a
   crash by systemd's own variables (`EXIT_CODE=killed`, `EXIT_STATUS=TERM`, `SERVICE_RESULT=success`).
   A unit gone with no end recorded is lost, which is a reboot. `follow` exits with the harness's
-  status, or 120, 121 and 122 for stopped, lost and killed.
+  status, or 120, 121 and 122 for stopped, lost and killed, and 123 when the watching stopped
+  and the unit is still going.
+- **`follow` records an end only when systemd says the unit is gone.** A closed ssh used to kill
+  `follow`'s tail and leave the script to write `outcome: lost` for agents that were still
+  working, which is what one Ctrl-C did to three agents at once. Now a tail that stops with no
+  end recorded asks systemd first. An active unit gets exit 123 and nothing on disk, and only an
+  inactive one with no end after a short wait is lost.
 - **sand gives the harness its session id** (`--session-id`, both harnesses take one), so a run can
   be resumed by what `run.md` says, whatever the harness printed. An `--agent` command has none.
 - **`follow` waits on the run's end, not the agent's exit.** A tail that stopped when the agent

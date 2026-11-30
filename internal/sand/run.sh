@@ -6,7 +6,7 @@
 #
 # Exit codes are the contract with the Mac (agent.go): 111 lock taken, 112 no checkout, 113 no
 # flock, 114 no harness, 115 no systemd user manager. follow exits with the harness's own status,
-# or 120 stopped, 121 lost, 122 killed by a signal.
+# or 120 stopped, 121 lost, 122 killed by a signal, 123 still running when the watching stopped.
 set -u
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 PATH="$HOME/.local/bin:$HOME/bin:$HOME/go/bin:$PATH"
@@ -49,18 +49,33 @@ END
 	;;
 follow)
 	unit=$1 run=$2
-	# The waiter lives until the run's end is recorded or the unit is gone, and tail follows it
-	# rather than the agent: an agent's last lines land just before it exits, and a tail that
-	# stopped at that exit could miss them. ExecStopPost writes end.md after the agent exits.
+	state() { systemctl --user show -p ActiveState --value "$unit" 2>/dev/null; }
+	# The waiter lives until the run's end is recorded or systemd says the unit is gone, and tail
+	# follows it rather than the agent: an agent's last lines land just before it exits, and a
+	# tail that stopped at that exit could miss them. ExecStopPost writes end.md after the exit.
 	(
+		unknown=0
 		while [ ! -e "$run/end.md" ]; do
-			case $(systemctl --user show -p ActiveState --value "$unit" 2>/dev/null) in
-			inactive | failed | "") [ -e "$run/end.md" ] || break ;;
+			case $(state) in
+			inactive | failed) break ;;
+			"") unknown=$((unknown + 1)); [ $unknown -gt 25 ] && break ;;
 			esac
 			sleep 0.2
 		done
 	) &
-	tail -n +1 -s 0.2 -f --pid=$! "$run/log"
+	waiter=$!
+	tail -n +1 -s 0.2 -f --pid=$waiter "$run/log"
+	# Tail also stops when the Mac goes away: the ssh closes, and tail's next write fails. The
+	# agent goes on, so nothing is recorded unless systemd says the unit is gone.
+	if [ ! -e "$run/end.md" ]; then
+		kill $waiter 2>/dev/null
+		case $(state) in
+		inactive | failed) ;;
+		*) exit 123 ;;
+		esac
+		i=0
+		while [ ! -e "$run/end.md" ] && [ $i -lt 10 ]; do sleep 0.2; i=$((i + 1)); done
+	fi
 	if [ ! -e "$run/end.md" ]; then
 		printf -- '---\noutcome: lost\nexit_code: -1\nended_at: %s\nevidence: "unit gone with no end recorded"\n---\n' \
 			"$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$run/end.md"

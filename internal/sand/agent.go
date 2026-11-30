@@ -89,7 +89,11 @@ const (
 	exitStopped   = 120
 	exitLost      = 121
 	exitKilled    = 122
+	exitWatching  = 123 // the watching stopped and the unit is still going
 )
+
+// errStillRunning is a run whose watching ended before the run did: not a failure.
+var errStillRunning = errors.New("still running")
 
 // runScript is run.sh, sent on stdin with every call so the box has nothing installed.
 //
@@ -208,6 +212,9 @@ func runError(r AgentRun, err error) error {
 	case exitLost:
 		return fmt.Errorf("the agent's unit %s is gone with no end recorded, a reboot or a crash; "+
 			"its log is %s:%s/log", r.Unit, r.Host, r.RunDir)
+	case exitWatching:
+		return fmt.Errorf("%w: stopped watching, and the agent keeps running as %s (log: %s:%s/log)",
+			errStillRunning, r.Unit, r.Host, r.RunDir)
 	case exitKilled:
 		return fmt.Errorf("the agent was killed by a signal (%s:%s/end.md says which)", r.Host, r.RunDir)
 	case 255:

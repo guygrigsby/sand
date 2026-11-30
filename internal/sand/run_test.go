@@ -160,3 +160,35 @@ func TestRunLostBeforeStartDoesNotClaimARun(t *testing.T) {
 		t.Fatalf("want a not-started error, got %v", err)
 	}
 }
+
+// Closing the ssh that follows a run kills `follow` on the box while the agent keeps going. It
+// wrote `outcome: lost` for agents that were still working, and the run board showed them lost.
+func TestFollowKilledWhileTheRunGoesOnRecordsNothing(t *testing.T) {
+	r := testRun(t, "sh", "-c", "x")
+	script := func(args ...string) *exec.Cmd {
+		c := exec.Command("sh", append([]string{"-s", "--"}, args...)...)
+		c.Stdin = strings.NewReader(runScript)
+		return c
+	}
+	// An agent prints all the time, which is what makes tail write into the closed pipe and die.
+	agent := "while :; do echo working; sleep 0.05; done"
+	if out, err := script("start", r.Unit, r.Dir, r.RunDir, r.Lock, "sh", "-c", agent).CombinedOutput(); err != nil {
+		t.Fatalf("start: %v\n%s", err, out)
+	}
+	t.Cleanup(func() { _ = exec.Command("systemctl", "--user", "stop", r.Unit).Run() })
+	follow := script("follow", r.Unit, r.RunDir)
+	stdout, err := follow.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := follow.Start(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	stdout.Close() // the ssh connection is gone
+	_ = follow.Wait()
+	time.Sleep(500 * time.Millisecond)
+	if end, err := os.ReadFile(filepath.Join(r.RunDir, "end.md")); err == nil {
+		t.Errorf("follow recorded an end for a run still going:\n%s", end)
+	}
+}

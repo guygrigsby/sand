@@ -136,6 +136,8 @@ func (o *outcomes) add(label string, err error) {
 	switch {
 	case err == nil:
 		o.lines = append(o.lines, "  ok       "+label)
+	case errors.Is(err, errStillRunning):
+		o.lines = append(o.lines, "  running  "+label+": "+strings.TrimPrefix(err.Error(), errStillRunning.Error()+": "))
 	case errors.Is(err, errNothingToDo):
 		o.lines = append(o.lines, "  nothing  "+label+": "+strings.TrimPrefix(err.Error(), errNothingToDo.Error()+": "))
 	default:
@@ -312,7 +314,9 @@ func runAgents(cfg Config, jobs []*agentJob) []error {
 	wg.Wait()
 	for i, job := range jobs {
 		fmt.Printf("\n== %s\n", job.label)
-		errs[i] = errors.Join(errs[i], job.report())
+		if !errors.Is(errs[i], errStillRunning) { // its work is not done, so there is nothing to read back
+			errs[i] = errors.Join(errs[i], job.report())
+		}
 	}
 	return errs
 }
