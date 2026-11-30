@@ -42,14 +42,28 @@ type reviewDraftMeta struct {
 var fullCommit = regexp.MustCompile(`\A[0-9a-fA-F]{40}\z`)
 
 func reviewDraftPath(base string, t Target) string {
-	parts := []string{base, segment(t.Owner), segment(t.Repo), "reviews"}
-	for _, part := range strings.Split(t.Branch, "/") {
-		parts = append(parts, segment(part))
+	return path.Join(base, segment(t.Owner), segment(t.Repo), "reviews", branchPath(t.Branch))
+}
+
+// branchPath is a branch name as nested directories, one safe segment per part, so `a/b` and
+// `a-b` stay apart.
+func branchPath(branch string) string {
+	parts := strings.Split(branch, "/")
+	for i, part := range parts {
+		parts[i] = segment(part)
 	}
 	return path.Join(parts...)
 }
 
 func runPRReview(args []string, out io.Writer) error {
+	if len(args) > 0 || flagPR != "" {
+		return reviewPR(args, out)
+	}
+	return eachBoxPR(func(args []string) error { return reviewPR(args, out) })
+}
+
+// reviewPR turns one PR's review draft into a pending GitHub review.
+func reviewPR(args []string, out io.Writer) error {
 	cfg, target, err := setup(args)
 	if err != nil {
 		return err
@@ -64,7 +78,7 @@ func runPRReview(args []string, out io.Writer) error {
 	draftPath := reviewDraftPath(cfg.RemoteDir, target)
 	var lock *remoteLock
 	if !flagDryRun {
-		lock, err = lockRemote(cfg, target.Repo)
+		lock, err = lockRemote(cfg, targetCheckout(cfg, target), target.Repo)
 		if err != nil {
 			return err
 		}
@@ -123,7 +137,7 @@ func loadReviewDraft(cfg Config, remotePath string) (reviewDraft, error) {
 	// fetchDir answers a missing remote directory with an empty one, so the raw os error names
 	// a temp path the user cannot act on.
 	if os.IsNotExist(err) {
-		return reviewDraft{}, fmt.Errorf("no review draft at %s:%s; ask the box agent to review this branch, then run `sand pr review` again", cfg.Host, remotePath)
+		return reviewDraft{}, fmt.Errorf("%w: no review draft at %s:%s; ask the box agent to review this branch, then run `sand pr review` again", errNothingToDo, cfg.Host, remotePath)
 	}
 	if err != nil {
 		return reviewDraft{}, fmt.Errorf("reading %s:%s/review.md: %w", cfg.Host, remotePath, err)

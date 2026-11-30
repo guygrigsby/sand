@@ -71,7 +71,7 @@ func TestPRReviewCreatesOnePendingReviewAndConsumesDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := captureStdout(t)
-	if err := runPRReview(nil, os.Stdout); err != nil {
+	if err := runPRReview(pr42, os.Stdout); err != nil {
 		t.Fatalf("pr review: %v\n%s\ngh:\n%s", err, out(), read(t, ghLog))
 	}
 
@@ -131,7 +131,7 @@ func TestPRReviewRefusesAStaleHead(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := runPRReview(nil, os.Stdout)
+	err := runPRReview(pr42, os.Stdout)
 	if err == nil || !strings.Contains(err.Error(), "review it again") {
 		t.Fatalf("want stale-head refusal, got %v", err)
 	}
@@ -162,7 +162,7 @@ func TestPRReviewFailureKeepsDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := runPRReview(nil, os.Stdout)
+	err := runPRReview(pr42, os.Stdout)
 	if err == nil || !strings.Contains(err.Error(), "line must be part of the diff") {
 		t.Fatalf("want GitHub validation error, got %v", err)
 	}
@@ -195,7 +195,7 @@ func TestPRReviewIgnoresHiddenDraftFiles(t *testing.T) {
 	}
 
 	out := captureStdout(t)
-	if err := runPRReview(nil, os.Stdout); err != nil {
+	if err := runPRReview(pr42, os.Stdout); err != nil {
 		t.Fatalf("a hidden file failed the draft: %v", err)
 	}
 	if !strings.Contains(out(), "1 pending review comment(s)") {
@@ -210,7 +210,7 @@ func TestPRReviewWithoutADraftSaysSo(t *testing.T) {
 	flagPR = ""
 	t.Cleanup(func() { flagPR = "" })
 
-	err := runPRReview(nil, os.Stdout)
+	err := runPRReview(pr42, os.Stdout)
 	if err == nil || !strings.Contains(err.Error(), "no review draft at") {
 		t.Fatalf("want a missing-draft error, got %v", err)
 	}
@@ -239,7 +239,7 @@ func TestPRReviewDryRunKeepsDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := runPRReview(nil, os.Stdout); err != nil {
+	if err := runPRReview(pr42, os.Stdout); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(read(t, ghLog), "pulls/42/reviews") {

@@ -1,6 +1,7 @@
 package sand
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"os/exec"
@@ -29,8 +30,10 @@ func runIssueCreate(brief string) error {
 		return err
 	}
 	draftDir := issueDraftPath(cfg.RemoteDir, target)
+	// No branch, so the primary checkout and its lock.
+	co := boxCheckout{dir: cmp.Or(flagRepoDir, checkoutDir(target))}
 	if brief != "" {
-		run, err := agentRun(cfg, target, issuePrompt(target, draftDir, brief))
+		run, err := agentRun(cfg, target, co, issuePrompt(target, draftDir, brief))
 		if err != nil {
 			return err
 		}
@@ -52,7 +55,7 @@ func runIssueCreate(brief string) error {
 	}
 	var lock *remoteLock
 	if !flagDryRun {
-		lock, err = lockRemote(cfg, target.Repo)
+		lock, err = lockRemote(cfg, co, target.Repo)
 		if err != nil {
 			return err
 		}

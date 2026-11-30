@@ -1,11 +1,14 @@
 package sand
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // worktree is a checkout and its current branch.
@@ -13,26 +16,82 @@ type worktree struct {
 	dir, branch string
 }
 
-// boxWorktree returns the box directory that work on branch happens in: the linked worktree of
+// boxCheckout is the box directory work on one branch happens in.
+type boxCheckout struct {
+	dir    string
+	linked bool // a linked worktree, not the repo's primary checkout
+}
+
+// lock is the agent lock for the checkout. The primary checkout keeps the per-repo name it has
+// always had, because every branch with no worktree of its own resolves to that one tree. A
+// linked worktree is its own tree, so its agent runs alongside the others; git reports its path
+// absolute, so one tree cannot get two names.
+func (c boxCheckout) lock(remoteDir, repo string) string {
+	if !c.linked {
+		return agentLock(remoteDir, repo)
+	}
+	return path.Join(remoteDir, "locks", segment(repo)+"@"+segment(c.dir)+".lock")
+}
+
+// sshBackoff spaces the retries of a box lookup ssh could not connect for. A var so a test
+// need not wait it out.
+var sshBackoff = []time.Duration{time.Second, 3 * time.Second, 9 * time.Second}
+
+// boxCheckouts lists every checkout of the repo at repoDir on the box, primary first and in the
+// form the caller gave it. ssh exits 255 when it never reached the box, the one failure a
+// retry can fix; anything else is the box answering, and it answers the same way twice.
+func boxCheckouts(host, repoDir string) ([]worktree, error) {
+	list := func() ([]byte, error) {
+		return exec.Command(sshBin(), host, "cd -- "+remoteQuote(repoDir)+" && git worktree list --porcelain -z").Output()
+	}
+	out, err := list()
+	for _, wait := range sshBackoff {
+		if err == nil || exitCode(err) != 255 {
+			break
+		}
+		time.Sleep(wait)
+		out, err = list()
+	}
+	if exitCode(err) == 255 {
+		return nil, fmt.Errorf("%s did not answer over ssh after %d tries, so there is no way to tell which "+
+			"branches are on it: %v\n  ssh %s true    fails the same way; fix that (network, VPN, ~/.ssh/config) "+
+			"and run this again", host, len(sshBackoff)+1, err, host)
+	}
+	if err != nil {
+		var stderr string
+		if ee, ok := err.(*exec.ExitError); ok {
+			stderr = strings.TrimSpace(string(ee.Stderr))
+		}
+		return nil, fmt.Errorf("no git checkout at %s:%s (%s)\n  clone the repo there on the box, or pass "+
+			"--repo-dir <its path on the box>", host, repoDir, cmp.Or(stderr, err.Error()))
+	}
+	all := parseWorktrees(string(out))
+	if len(all) > 0 {
+		all[0].dir = repoDir
+	}
+	return all, nil
+}
+
+// boxWorktree returns the box checkout that work on branch happens in: the linked worktree of
 // the checkout at repoDir that has branch checked out, else repoDir itself. Git allows a branch
 // in one worktree at a time, so the branch alone names the directory and nobody has to type a
 // box path. A box that cannot answer gets repoDir: whatever runs there next talks to the same
 // host and reports the failure with its own context.
-func boxWorktree(host, repoDir, branch string) string {
+func boxWorktree(host, repoDir, branch string) boxCheckout {
+	primary := boxCheckout{dir: repoDir}
 	if host == "" || branch == "" {
-		return repoDir
+		return primary
 	}
-	out, err := exec.Command(sshBin(), host, "cd -- "+remoteQuote(repoDir)+" && git worktree list --porcelain -z").Output()
+	all, err := boxCheckouts(host, repoDir)
 	if err != nil {
-		return repoDir
+		return primary
 	}
-	// The first entry is repoDir itself, kept in the form the caller gave it.
-	for i, wt := range parseWorktrees(string(out)) {
+	for i, wt := range all {
 		if i > 0 && wt.branch == branch {
-			return wt.dir
+			return boxCheckout{dir: wt.dir, linked: true}
 		}
 	}
-	return repoDir
+	return primary
 }
 
 // The NUL format preserves spaces, quotes and newlines in registered paths.

@@ -124,18 +124,13 @@ in its local worktree or a temporary checkout, so the Mac checkout keeps its bra
   The benchmarks are in `bench_test.go`; `go test` does not run them.
 - **filter-branch, not rebase.** It replays the original trees with rewritten parents, so merge
   commits survive and no content conflict is possible. A rebase would flatten or stall.
-- **No branch named means the two machines have to agree which one it is.** The Mac's current
-  branch is a guess at what the round is about, and `--push` acts on the guess without asking: a
-  Mac on one branch and a box on another is how a branch nobody was working on got signed, force
-  pushed and realigned in one command. So a bare `sand sign` reads the box's checked-out branch
-  (`boxCurrentBranch`, `ls-remote --symref HEAD` over the URL the import already uses) and stops
-  when it differs, naming both and the two ways to say which was meant. `--yes` and `--push` do
-  not cover it, for the reason `checkSigningIdentity` is not covered by `--yes` either: those
-  flags answer for work the operator named, and this is the name itself. A stop rather than a
-  prompt, because a prompt is what `--push` was asked to skip, and because `confirm` defaults to
-  no, so an unattended run would answer "do not push" and read as a clean round. `sand up` is
-  unaffected: its branch comes from the PR, so it is always named. A box that cannot say which
-  branch it has out (detached HEAD, a bare stand-in, no answer) is not a disagreement.
+- **No branch named means every branch the box has out, each named.** A bare `sand sign` used to
+  sign the Mac's current branch, guarded by a stop when the box's checkout was on another: a Mac on
+  one branch and a box on another is how a branch nobody was working on got signed, force pushed
+  and realigned in one command. With the branches coming from the box's own checkout list
+  (`docs/workflow.md`), every run names its branch and there is nothing left to disagree about,
+  so the guard went with the guess it guarded. Each branch still gets its own prompt and its own
+  refusals; `--yes` and `--push` apply to each.
 - **The import is a `git fetch` of the box's URL, and used to be a separate binary.** That one
   reached the box through a git remote named `ai`, so every checkout without such a remote
   refused to sign, naming a remote nothing in this tool has ever used, and a fresh clone of this
