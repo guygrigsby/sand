@@ -30,6 +30,7 @@ func TestParseTicketsCSVNamesTheBadRow(t *testing.T) {
 		"Issue key,Summary\nPLAT-1,ok\nnot a key,x\n": "CSV row 3",
 		"Issue key,Summary\nPLAT-1,ok\nPLAT-2,\n":     "PLAT-2 needs a one-line summary",
 		"Issue key,Summary\nPLAT-1,\"two\nlines\"\n":  "one-line summary",
+		"Issue key,Summary,Description\n":             "no ticket rows",
 	} {
 		if _, err := ParseTicketsCSV(strings.NewReader(in)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: want %q, got %v", in, want, err)

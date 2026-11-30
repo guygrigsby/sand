@@ -46,7 +46,8 @@ func ParseTicket(key, summary, description, source string) (Ticket, error) {
 // ParseTicketsCSV reads a Jira CSV export by header name, so column order and every other
 // column are Jira's business. Jira repeats some headers (Labels, Sprint); the first of each wins.
 // One bad row fails the file, naming the row: a half-imported batch is harder to reason about
-// than fixing one line and running it again.
+// than fixing one line and running it again. A file with no rows is a wrong file, not an empty
+// batch, so it fails too.
 func ParseTicketsCSV(r io.Reader) ([]Ticket, error) {
 	rows := csv.NewReader(r)
 	rows.FieldsPerRecord = -1
@@ -75,6 +76,9 @@ func ParseTicketsCSV(r io.Reader) ([]Ticket, error) {
 	var out []Ticket
 	for n := 2; ; n++ {
 		rec, err := rows.Read()
+		if errors.Is(err, io.EOF) && len(out) == 0 {
+			return nil, fmt.Errorf("no ticket rows under the header")
+		}
 		if errors.Is(err, io.EOF) {
 			return out, nil
 		}
