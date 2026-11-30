@@ -317,7 +317,8 @@ classDiagram
 ## Inbox
 
 Not an object: the drop point where a ticket CSV waits for the Mac. The run board (sand-ui, on the
-box) writes an uploaded Jira CSV byte for byte to `~/.sand/<owner>/<repo>/inbox/`, named
+box) writes an uploaded Jira CSV to `~/.sand/<owner>/<repo>/inbox/`, byte for byte: the whole
+upload, or its header and the rows the operator picked, each exactly as uploaded. It is named
 `<yyyymmdd-hhmmss>-<name>.csv` in UTC; call that file name F, as in `20261130-213401-tickets.csv`.
 It writes `F.tmp` first and renames it to F, so a reader never sees half a file and never reads a
 `.tmp`. The Mac consumes it with `sand new`, through the phase 3 sensor.
@@ -333,7 +334,8 @@ An inbox CSV proves nothing about who wrote it. Agents run on the box as the sam
 write `inbox/` directly, so a prompt-injected agent could queue tickets that become prompts for new
 agents. The Mac's consumer therefore assigns nothing on its own:
 - It shows the operator every ticket in each inbox CSV and starts no agent until they confirm.
-  This is the same rule `up` already applies to a box branch with no PR.
+  This is the same rule `up` already applies to a box branch with no PR. `sand new <csv>` does
+  this today for any CSV, which covers the manual path the page shows until the sensor exists.
 - It reads only real `<owner>/<repo>` directories and skips a symlinked repo or inbox, so one CSV
   cannot start agents in two repos.
 

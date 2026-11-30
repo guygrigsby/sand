@@ -95,7 +95,8 @@ Give Jira tickets to agents from the Mac:
 
 Each ticket gets a worktree on the box at `~/projects/<repo>-worktrees/<key>`, a branch
 `<you>/<key>-<summary>`, a `tickets/<key>/ticket.md` and an agent named after one of the
-creatures of Daevabad (djinn, ifrit, marid). Every agent starts at once and keeps going if you close the session. When one finishes
+creatures of Daevabad (djinn, ifrit, marid). A CSV lists its tickets and asks before
+anything starts. Every agent starts at once and keeps going if you close the session. When one finishes
 it writes a PR description, and `sand up` opens it as a draft PR. A key already assigned is
 skipped. The CSV needs `Issue key` and `Summary` columns, and reads `Description` when there is one.
 

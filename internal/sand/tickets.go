@@ -203,6 +203,7 @@ func runNew(args []string, in io.Reader) error {
 		return err
 	}
 	var tickets []Ticket
+	answers := bufio.NewReader(in)
 	if len(args) > 0 {
 		f, err := os.Open(args[0])
 		if err != nil {
@@ -212,8 +213,17 @@ func runNew(args []string, in io.Reader) error {
 		if tickets, err = ParseTicketsCSV(f); err != nil {
 			return fmt.Errorf("%s: %w", args[0], err)
 		}
+		// A CSV can come from the box's inbox, which any agent there can write, and every ticket
+		// in it becomes a prompt. So the operator sees them all and says yes first.
+		fmt.Printf("%s has %d ticket(s):\n", args[0], len(tickets))
+		for _, t := range tickets {
+			fmt.Printf("  %s  %s\n", t.Key, t.Summary)
+		}
+		if !flagDryRun && !confirm(answers, os.Stdout, "Assign them and start their agents?") {
+			return nil
+		}
 	} else {
-		t, err := promptTicket(bufio.NewReader(in), os.Stdout)
+		t, err := promptTicket(answers, os.Stdout)
 		if err != nil {
 			return err
 		}

@@ -161,6 +161,9 @@ opens each as a draft PR. The model and its decisions: `docs/specs/tickets.md`, 
   and every other column stay Jira's business. Jira repeats some headers; the first wins. One bad
   row fails the whole file and names the row: a batch half imported is harder to reason about
   than fixing one line and running it again.
+- **A CSV's tickets are listed and asked about before anything is assigned.** A CSV can come
+  from the box's inbox, which any agent there can write, and every ticket becomes an agent's
+  prompt. A ticket typed at the prompt is not asked about: the operator just wrote it.
 - **A key already assigned is skipped**, and so is its agent's name. A ticket is assigned while
   `tickets/<key>/ticket.md` exists without a `withdrawn.md` beside it. Running the same CSV twice
   starts nothing twice.

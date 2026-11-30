@@ -89,7 +89,7 @@ echo "Jira: body" > "$d/pr-description.md"
 	cmd := newCmd() // registering the flags sets --agent, so the fake goes in after
 	flagAgent = agent
 	out := captureStdout(t)
-	if err := runNew([]string{csvFile}, strings.NewReader("")); err != nil {
+	if err := runNew([]string{csvFile}, strings.NewReader("y\n")); err != nil {
 		t.Fatalf("new: %v\n%s", err, out())
 	}
 	_ = cmd
@@ -202,5 +202,29 @@ func TestLiveAssignmentsReadsOnlyKeysAndFrontMatter(t *testing.T) {
 	}
 	if _, ok := live["PLAT-1"]; ok || live["PLAT-2"] != "ifrit" || len(live) != 1 {
 		t.Errorf("live = %v, want only PLAT-2 by ifrit", live)
+	}
+}
+
+// A CSV can come from the box, where any agent can write one, so `sand new` shows its tickets and
+// assigns nothing unless the operator says yes.
+func TestNewAsksBeforeAssigningACSV(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, _ := harness(t)
+	boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	csvFile := filepath.Join(t.TempDir(), "tickets.csv")
+	if err := os.WriteFile(csvFile, []byte("Issue key,Summary\nPLAT-1,Fix the leak\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newCmd()
+	flagAgent = "true"
+	out := captureStdout(t)
+	_ = runNew([]string{csvFile}, strings.NewReader("n\n"))
+	_ = cmd
+	if _, err := os.Stat(filepath.Join(base, "o", "r", "tickets", "PLAT-1")); err == nil {
+		t.Error("assigned a ticket the operator declined")
+	}
+	if printed := out(); !strings.Contains(printed, "PLAT-1  Fix the leak") {
+		t.Errorf("asked without listing the tickets:\n%s", printed)
 	}
 }
