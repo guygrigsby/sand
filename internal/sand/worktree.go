@@ -6,8 +6,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-
-	"github.com/spf13/cobra"
 )
 
 // worktree is a checkout and its current branch.
@@ -15,39 +13,26 @@ type worktree struct {
 	dir, branch string
 }
 
-// selectedWorktree keeps every phase of a command on the same sandbox branch.
-var selectedWorktree *worktree
-
-func worktreeArg() string {
-	if selectedWorktree == nil {
-		return ""
+// boxWorktree returns the box directory that work on branch happens in: the linked worktree of
+// the checkout at repoDir that has branch checked out, else repoDir itself. Git allows a branch
+// in one worktree at a time, so the branch alone names the directory and nobody has to type a
+// box path. A box that cannot answer gets repoDir: whatever runs there next talks to the same
+// host and reports the failure with its own context.
+func boxWorktree(host, repoDir, branch string) string {
+	if host == "" || branch == "" {
+		return repoDir
 	}
-	return " --worktree " + shellQuote(selectedWorktree.dir)
-}
-
-func worktreeFlag(c *cobra.Command) {
-	var selector string
-	c.Flags().StringVar(&selector, "worktree", "", "sandbox worktree path; use its branch and checkout")
-	if c.Flags().Lookup("repo-dir") != nil {
-		c.MarkFlagsMutuallyExclusive("worktree", "repo-dir")
+	out, err := exec.Command(sshBin(), host, "cd -- "+remoteQuote(repoDir)+" && git worktree list --porcelain -z").Output()
+	if err != nil {
+		return repoDir
 	}
-	run := c.RunE
-	c.RunE = func(cmd *cobra.Command, args []string) error {
-		if !cmd.Flags().Changed("worktree") {
-			return run(cmd, args)
+	// The first entry is repoDir itself, kept in the form the caller gave it.
+	for i, wt := range parseWorktrees(string(out)) {
+		if i > 0 && wt.branch == branch {
+			return wt.dir
 		}
-		if strings.TrimSpace(selector) == "" {
-			return fmt.Errorf("--worktree requires a sandbox path")
-		}
-		wt, err := resolveWorktree(selector)
-		if err != nil {
-			return err
-		}
-		previous := selectedWorktree
-		selectedWorktree = &wt
-		defer func() { selectedWorktree = previous }()
-		return run(cmd, args)
 	}
+	return repoDir
 }
 
 // The NUL format preserves spaces, quotes and newlines in registered paths.
@@ -70,58 +55,13 @@ func parseWorktrees(raw string) []worktree {
 	return all
 }
 
-func resolveWorktree(dir string) (worktree, error) {
-	cfg, err := Resolve(flagHost, flagRemoteDir)
-	if err != nil {
-		return worktree{}, err
-	}
-	remote := "cd -- " + remoteQuote(dir) + " && git rev-parse --show-toplevel && git symbolic-ref --quiet --short HEAD"
-	out, err := exec.Command(sshBin(), cfg.Host, remote).CombinedOutput()
-	if err != nil {
-		return worktree{}, fmt.Errorf("reading worktree %s:%s: require an existing checkout with an attached branch: %w (%s)",
-			cfg.Host, dir, err, strings.TrimSpace(string(out)))
-	}
-	lines := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
-	if len(lines) != 2 || !strings.HasPrefix(lines[0], "/") || lines[1] == "" {
-		return worktree{}, fmt.Errorf("invalid worktree path or branch from %s:%s", cfg.Host, dir)
-	}
-	return worktree{dir: lines[0], branch: lines[1]}, nil
-}
-
-func checkWorktreeTarget(t *Target) error {
-	if selectedWorktree == nil {
-		return nil
-	}
-	if t == nil {
-		return fmt.Errorf("no PR for worktree %s", selectedWorktree.dir)
-	}
-	if err := t.LoadURL(); err != nil {
-		return err
-	}
-	if t.Branch != selectedWorktree.branch {
-		return fmt.Errorf("PR %s#%d uses branch %q, but worktree %s is on %q",
-			t.Slug(), t.Number, t.Branch, selectedWorktree.dir, selectedWorktree.branch)
-	}
-	repo, err := currentRepo()
-	if err != nil {
-		return err
-	}
-	if t.Slug() != repo.Slug() {
-		return fmt.Errorf("PR repository %s differs from this checkout's repository %s", t.Slug(), repo.Slug())
-	}
-	return nil
-}
-
-// signWorktree signs in the branch's local worktree or a temporary checkout.
-// Other local checkouts keep their branches and uncommitted files.
+// signWorktree signs in the branch's local worktree or a temporary checkout, so signing
+// never switches this checkout's branch or touches its uncommitted files. A branch that is
+// unnamed or already checked out here is signed in place.
 func signWorktree(o SignOpts) (SignResult, error) {
-	if selectedWorktree == nil {
+	if o.Branch == "" || o.Branch == currentBranch() {
 		return Sign(o)
 	}
-	if o.Branch != "" && o.Branch != selectedWorktree.branch {
-		return SignResult{}, fmt.Errorf("branch %q does not match worktree %s on branch %q", o.Branch, selectedWorktree.dir, selectedWorktree.branch)
-	}
-	o.Branch = selectedWorktree.branch
 	g := gitCmd{out: o.Out}
 	raw, err := g.capture("worktree", "list", "--porcelain", "-z")
 	if err != nil {
