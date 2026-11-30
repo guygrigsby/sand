@@ -908,6 +908,9 @@ func TestSignPushesAfterTheRemoteBranchWasDeleted(t *testing.T) {
 	mustRun(t, dir, "git", "fetch", "--quiet", "origin")
 	deleted := mustRun(t, dir, "git", "rev-parse", "refs/remotes/origin/feature")
 	mustRun(t, dir, "git", "push", "--quiet", "--delete", remote, "feature") // the PR merged, say
+	// The stale ref is put back by hand. Older git left it, but newer git also deletes the
+	// tracking ref of a remote whose URL the push named, and CI runs newer git.
+	mustRun(t, dir, "git", "update-ref", "refs/remotes/origin/feature", deleted)
 	if got := mustRun(t, dir, "git", "rev-parse", "refs/remotes/origin/feature"); got != deleted {
 		t.Fatalf("the test did not reproduce a stale tracking ref: %s", short(got))
 	}
