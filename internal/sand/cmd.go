@@ -171,7 +171,6 @@ func prReviewCmd() *cobra.Command {
 	}
 	c.Flags().StringVar(&flagPR, "pr", "", "PR number or URL (default: the PR for the current branch)")
 	c.Flags().BoolVar(&flagDryRun, "dry-run", false, "validate and print the comments, create no review")
-	worktreeFlag(c)
 	return c
 }
 
@@ -192,7 +191,6 @@ func prCreateCmd() *cobra.Command {
 	c.Flags().BoolVar(&flagDryRun, "dry-run", false, "show what would run, change nothing anywhere")
 	c.Flags().StringVar(&flagAgent, "agent", "", "agent command to run on the sandbox for this draft")
 	c.Flags().StringVar(&flagRepoDir, "repo-dir", "", "repo checkout on the sandbox (default ~/projects/<repo>)")
-	worktreeFlag(c)
 	return c
 }
 
@@ -247,7 +245,6 @@ func upCmd() *cobra.Command {
 	c.Flags().BoolVar(&flagOtherAuth, "allow-other-authors", false,
 		"sign commits made by someone other than this machine's git identity")
 	c.Flags().BoolVar(&flagDryRun, "dry-run", false, "preview each step; imports and fetches locally, but never signs, pushes or posts")
-	worktreeFlag(c)
 	return c
 }
 
@@ -299,7 +296,7 @@ func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
 	}
 
 	fmt.Println("\n1/4 sign")
-	boxURL, boxHost, boxDir := thisRepoOnBox()
+	boxURL, boxHost, boxDir := thisRepoOnBox(branch)
 	res, err := signWorktree(SignOpts{
 		Branch:            branch,
 		Remote:            flagRemote,
@@ -446,7 +443,11 @@ func signCmd() *cobra.Command {
 			"develop, trunk or release/*.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			boxURL, boxHost, boxDir := thisRepoOnBox()
+			branch := currentBranch()
+			if len(args) > 0 {
+				branch = args[0]
+			}
+			boxURL, boxHost, boxDir := thisRepoOnBox(branch)
 			o := SignOpts{
 				Remote:            flagRemote,
 				Base:              flagBase,
@@ -474,7 +475,6 @@ func signCmd() *cobra.Command {
 		"sign commits made by someone other than this machine's git identity")
 	c.Flags().BoolVar(&flagPush, "push", false, "push with --force-with-lease once verified, without asking")
 	c.Flags().BoolVar(&flagDryRun, "dry-run", false, "show what would be signed, rewrite nothing and push nothing")
-	worktreeFlag(c)
 	return c
 }
 
@@ -493,15 +493,11 @@ func statusCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			boxURL, _, _ := thisRepoOnBox()
-			repoDir := flagRepoDir
-			if selectedWorktree != nil {
-				repoDir = selectedWorktree.dir
-			}
+			boxURL, _, boxDir := thisRepoOnBox(target.Branch)
 			return Status(StatusOpts{
 				Cfg: cfg, Target: target, HasPR: hasPR,
 				Remote: flagRemote, Base: flagBase,
-				Box: boxURL, RepoDir: repoDir,
+				Box: boxURL, RepoDir: boxDir,
 				Out: cmd.OutOrStdout(),
 			})
 		},
@@ -510,7 +506,6 @@ func statusCmd() *cobra.Command {
 	c.Flags().StringVar(&flagRemote, "remote", "origin", "remote to measure against")
 	c.Flags().StringVar(&flagBase, "base", "main", "base branch on that remote")
 	c.Flags().StringVar(&flagRepoDir, "repo-dir", "", "the repo checkout on the box (default ~/projects/<repo>)")
-	worktreeFlag(c)
 	return c
 }
 
@@ -534,7 +529,7 @@ func setupStatus(args []string) (Config, Target, bool, error) {
 		if err := target.LoadURL(); err != nil {
 			return cfg, Target{}, false, err
 		}
-		return cfg, target, true, checkWorktreeTarget(&target)
+		return cfg, target, true, nil
 	}
 	target, found, err := currentBranchPR()
 	return cfg, target, found, err
@@ -691,7 +686,6 @@ func commentsCmd() *cobra.Command {
 	pull.Flags().BoolVar(&flagNoAgent, "no-agent", false, "write the files and stop, starting nothing on the box")
 	pull.Flags().StringVar(&flagAgent, "agent", "", "run this command on the box instead of the configured harness")
 	pull.Flags().StringVar(&flagRepoDir, "repo-dir", "", "checkout on the box to run it in (default ~/projects/<repo>)")
-	worktreeFlag(pull)
 
 	push := &cobra.Command{
 		Use:   "push [pr-number|pr-url]",
@@ -708,7 +702,6 @@ func commentsCmd() *cobra.Command {
 	push.Flags().StringVar(&flagPR, "pr", "", "PR number or URL (default: the PR for the current branch)")
 	push.Flags().StringVar(&flagRemote, "remote", "origin", "remote whose copy of the branch the commit hashes must match")
 	push.Flags().BoolVar(&flagDryRun, "dry-run", false, "print the replies that would be posted, post nothing")
-	worktreeFlag(push)
 
 	c.AddCommand(pull, push)
 	return c
@@ -745,7 +738,6 @@ func ciCmd() *cobra.Command {
 	pull.Flags().BoolVar(&flagNoAgent, "no-agent", false, "write the files and stop, starting nothing on the box")
 	pull.Flags().StringVar(&flagAgent, "agent", "", "run this command on the box instead of the configured harness")
 	pull.Flags().StringVar(&flagRepoDir, "repo-dir", "", "checkout on the box to run it in (default ~/projects/<repo>)")
-	worktreeFlag(pull)
 
 	c.AddCommand(pull)
 	return c
@@ -1033,7 +1025,7 @@ func reportCIProgress(cfg Config, ciPath string) error {
 	}
 	fmt.Printf("%d worked on, %d left\n", fixed, left)
 	if fixed > 0 {
-		fmt.Printf("next: sand up%s (signs and pushes the fixes; CI re-runs on the new head)\n", worktreeArg())
+		fmt.Println("next: sand up (signs and pushes the fixes; CI re-runs on the new head)")
 	}
 	return nil
 }
@@ -1147,9 +1139,6 @@ func setup(args []string) (Config, Target, error) {
 		return cfg, Target{}, err
 	}
 	target, err := ResolveTarget(arg)
-	if err == nil {
-		err = checkWorktreeTarget(&target)
-	}
 	return cfg, target, err
 }
 
@@ -1165,19 +1154,20 @@ func warn(msg string) { fmt.Fprintln(os.Stderr, "sand: warning:", msg) }
 // command in here that needs nothing from GitHub, and asking it for a name this machine already
 // knows would make a missing token break history rewriting. All three are empty when there is no
 // configured host or this is not a checkout, which alignBox reports rather than guessing at a box.
-func thisRepoOnBox() (url, host, dir string) {
+func thisRepoOnBox(branch string) (url, host, dir string) {
 	cfg, err := Resolve(flagHost, flagRemoteDir)
 	if err != nil {
 		return "", "", ""
 	}
-	if selectedWorktree != nil {
-		return cfg.Host + ":" + selectedWorktree.dir, cfg.Host, selectedWorktree.dir
+	dir = flagRepoDir
+	if dir == "" {
+		top, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+		if err != nil {
+			return "", "", ""
+		}
+		dir = "projects/" + segment(filepath.Base(strings.TrimSpace(string(top))))
 	}
-	top, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
-	if err != nil {
-		return "", "", ""
-	}
-	dir = "projects/" + segment(filepath.Base(strings.TrimSpace(string(top))))
+	dir = boxWorktree(cfg.Host, dir, branch)
 	return cfg.Host + ":" + dir, cfg.Host, dir
 }
 
@@ -1192,10 +1182,7 @@ func agentRun(cfg Config, target Target, prompt string) (AgentRun, error) {
 			return AgentRun{}, err
 		}
 	}
-	dir := cmp.Or(flagRepoDir, checkoutDir(target))
-	if selectedWorktree != nil {
-		dir = selectedWorktree.dir
-	}
+	dir := boxWorktree(cfg.Host, cmp.Or(flagRepoDir, checkoutDir(target)), target.Branch)
 	return AgentRun{
 		Host:    cfg.Host,
 		Dir:     dir,
@@ -1389,8 +1376,8 @@ func reportProgress(cfg Config, target Target, remotePath string) error {
 	fmt.Printf("%d answered, %d left\n", answered, left)
 	if answered > 0 {
 		branch := cmp.Or(target.Branch, "<branch>")
-		fmt.Printf("next: sand up %d%s (signs %s, pushes it, then posts the replies)\n",
-			target.Number, worktreeArg(), branch)
+		fmt.Printf("next: sand up %d (signs %s, pushes it, then posts the replies)\n",
+			target.Number, branch)
 	}
 	return nil
 }
@@ -1431,7 +1418,7 @@ func runPush(args []string) error {
 		return err
 	}
 	if len(files)+failed == 0 {
-		return fmt.Errorf("nothing at %s:%s — run `sand comments pull%s` first", cfg.Host, remotePath, worktreeArg())
+		return fmt.Errorf("nothing at %s:%s — run `sand comments pull` first", cfg.Host, remotePath)
 	}
 
 	// Every reply quotes the commit that fixed the thread, and signing the branch rewrites
@@ -1645,7 +1632,7 @@ func requireSignedCommits(t Target) error {
 		}
 		fmt.Fprintf(&b, "\n  %s %q — %s", short(c.SHA), c.Subject, c.Reason)
 	}
-	fmt.Fprintf(&b, "\nsign them first, then push the replies:\n  sand sign %s%s", branch, worktreeArg())
+	fmt.Fprintf(&b, "\nsign them first, then push the replies:\n  sand sign %s", branch)
 	return fmt.Errorf("%s", b.String())
 }
 
