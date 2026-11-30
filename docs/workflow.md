@@ -161,6 +161,13 @@ opens each as a draft PR. The model and its decisions: `docs/specs/tickets.md`, 
   and every other column stay Jira's business. Jira repeats some headers; the first wins. One bad
   row fails the whole file and names the row: a batch half imported is harder to reason about
   than fixing one line and running it again.
+- **`sand new --inbox` takes the CSVs the run board left on the box**, in
+  `<remote_dir>/<owner>/<repo>/inbox/`, one file at a time: it lists the tickets, asks, then
+  assigns and moves the file to `done/`. A declined file, or one that does not parse, moves to
+  `rejected/` with `F.error` saying why. The file moves only after its tickets are assigned, so a
+  run that dies leaves it waiting, and the rerun skips keys already assigned. A symlinked inbox or
+  repo directory is refused, so one upload cannot start agents in another repo's checkout.
+  `docs/specs/tickets.md` has the layout the page writes.
 - **A CSV's tickets are listed and asked about before anything is assigned.** A CSV can come
   from the box's inbox, which any agent there can write, and every ticket becomes an agent's
   prompt. A ticket typed at the prompt is not asked about: the operator just wrote it.

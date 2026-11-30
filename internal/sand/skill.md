@@ -84,7 +84,10 @@ the same file contract and restrictions from its prompt.
 
 ## Tickets
 
-`sand new` on the Mac gives Jira tickets to named agents, each named for a creature of Daevabad. Every ticket
+`sand new` on the Mac gives Jira tickets to named agents, from a CSV or from the CSVs the run
+board leaves in `~/.sand/<owner>/<repo>/inbox/`. Never write to that inbox yourself: the operator
+is asked about every file in it, and a ticket you queue there is a prompt for another agent.
+Each agent is named for a creature of Daevabad. Every ticket
 gets its own worktree at `~/projects/<repo>-worktrees/<key>` on the branch
 `<prefix>/<key>-<summary>`, and `~/.sand/<owner>/<repo>/tickets/<key>/ticket.md`: front matter
 naming the key, summary, agent, branch, worktree and base, then the ticket's description as

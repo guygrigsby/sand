@@ -193,7 +193,8 @@ func freeName(taken map[string]bool) (string, error) {
 	return "", fmt.Errorf("all %d agent names are taken; withdraw an assignment first", len(agentNames))
 }
 
-// runNew turns tickets into assignments and starts every one's agent at once.
+// runNew turns tickets into assignments and starts every one's agent at once: from a CSV, from
+// the box's inbox, or one typed at the prompt.
 func runNew(args []string, in io.Reader) error {
 	cfg, err := Resolve(flagHost, flagRemoteDir)
 	if err != nil {
@@ -202,8 +203,18 @@ func runNew(args []string, in io.Reader) error {
 	if err := requireBranchPrefix(cfg); err != nil {
 		return err
 	}
-	var tickets []Ticket
+	repo, err := currentRepo()
+	if err != nil {
+		return err
+	}
 	answers := bufio.NewReader(in)
+	if flagInbox {
+		if len(args) > 0 {
+			return fmt.Errorf("--inbox takes the CSVs from the box; name a file or pass --inbox, not both")
+		}
+		return newFromInbox(cfg, repo, answers)
+	}
+	var tickets []Ticket
 	if len(args) > 0 {
 		f, err := os.Open(args[0])
 		if err != nil {
@@ -229,10 +240,12 @@ func runNew(args []string, in io.Reader) error {
 		}
 		tickets = []Ticket{t}
 	}
-	repo, err := currentRepo()
-	if err != nil {
-		return err
-	}
+	return assignTickets(cfg, repo, tickets)
+}
+
+// assignTickets gives every ticket not already assigned its assignment, then starts every one's
+// agent at once.
+func assignTickets(cfg Config, repo Target, tickets []Ticket) error {
 	live, err := liveAssignments(cfg, repo)
 	if err != nil {
 		return err
@@ -268,7 +281,8 @@ func runNew(args []string, in io.Reader) error {
 			o.add(label, err)
 			continue
 		}
-		taken[name] = true
+		// A key twice in one batch is one assignment: the second would find the branch taken.
+		taken[name], live[t.Key] = true, name
 		if job == nil {
 			o.add(label, fmt.Errorf("%w: dry run", errNothingToDo))
 			continue
@@ -352,4 +366,93 @@ func workPrompt(t Ticket, agent, branch, dir string) string {
 			"there (~/.claude/voice/rules.md, ~/.claude/voice/voice.md). If the ticket cannot be done "+
 			"as written, write no PR description and end by saying why. Do not run sand or gh, or push.",
 		agent, t.Key, branch, dir, branch, branch, dir, dir, t.Key)
+}
+
+// inboxName is the shape of a file the run board leaves in the inbox. The name reaches ssh
+// command lines, quoted, and anything else in the inbox is not ours to read.
+var inboxName = regexp.MustCompile(`\A[A-Za-z0-9][A-Za-z0-9._-]*\.csv\z`)
+
+// newFromInbox takes every CSV waiting in the box's inbox. Any agent on the box can write
+// there, so each file's tickets are shown and asked about, and nothing is assigned on its own.
+// A confirmed file moves to done/ once its tickets are assigned. A declined one, or one that
+// does not parse, moves to rejected/ with F.error saying why. A file still in the inbox when
+// anything fails is taken again next time, and keys already assigned are skipped then.
+func newFromInbox(cfg Config, repo Target, answers *bufio.Reader) error {
+	inbox := path.Join(cfg.RemoteDir, segment(repo.Owner), segment(repo.Repo), "inbox")
+	list := "d=" + remoteQuote(inbox) + `; ` +
+		`if [ -L "$d" ] || [ -L "$(dirname "$d")" ]; then echo "$d or its repo directory is a symlink" >&2; exit 3; fi; ` +
+		`cd "$d" 2>/dev/null || exit 0; for f in *.csv; do [ -f "$f" ] && [ ! -L "$f" ] && printf '%s\n' "$f"; done`
+	var stderr strings.Builder
+	listCmd := exec.Command(sshBin(), cfg.Host, list)
+	listCmd.Stderr = &stderr
+	out, err := listCmd.Output()
+	if err != nil {
+		return fmt.Errorf("reading the inbox on %s: %w (%s)", cfg.Host, err, strings.TrimSpace(stderr.String()))
+	}
+	var names []string
+	for f := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		if f != "" {
+			names = append(names, f)
+		}
+	}
+	if len(names) == 0 {
+		fmt.Printf("nothing waiting in %s:%s\n", cfg.Host, inbox)
+		return nil
+	}
+	var tickets []Ticket
+	var confirmed []string
+	for _, f := range names {
+		if !inboxName.MatchString(f) {
+			warn(fmt.Sprintf("%s:%s/%s is not an inbox file name; skipped", cfg.Host, inbox, f))
+			continue
+		}
+		raw, err := exec.Command(sshBin(), cfg.Host, "cat -- "+remoteQuote(path.Join(inbox, f))).Output()
+		if err != nil {
+			return fmt.Errorf("reading %s:%s/%s: %w", cfg.Host, inbox, f, err)
+		}
+		fmt.Printf("\n%s:\n", f)
+		ts, err := ParseTicketsCSV(strings.NewReader(string(raw)))
+		if err != nil {
+			fmt.Printf("  %v\n", err)
+			if !flagDryRun {
+				moveInbox(cfg, inbox, f, "rejected", err.Error())
+			}
+			continue
+		}
+		for _, t := range ts {
+			fmt.Printf("  %s  %s\n", t.Key, t.Summary)
+		}
+		if flagDryRun {
+			continue
+		}
+		if !confirm(answers, os.Stdout, fmt.Sprintf("Assign these %d ticket(s) and start their agents?", len(ts))) {
+			moveInbox(cfg, inbox, f, "rejected", "declined by the operator")
+			continue
+		}
+		tickets = append(tickets, ts...)
+		confirmed = append(confirmed, f)
+	}
+	if len(tickets) == 0 {
+		return nil
+	}
+	err = assignTickets(cfg, repo, tickets)
+	for _, f := range confirmed {
+		moveInbox(cfg, inbox, f, "done", "")
+	}
+	return err
+}
+
+// moveInbox moves an inbox file under done/ or rejected/, and writes why beside a rejected one.
+// A move that fails is a warning: the file stays in the inbox and is asked about again.
+func moveInbox(cfg Config, inbox, f, to, why string) {
+	dest := path.Join(to, f)
+	remote := "cd " + remoteQuote(inbox) + " && mkdir -p " + shellQuote(to) + " && mv -- " + shellQuote(f) + " " + shellQuote(dest)
+	if why != "" {
+		remote += " && cat > " + shellQuote(dest+".error")
+	}
+	cmd := exec.Command(sshBin(), cfg.Host, remote)
+	cmd.Stdin = strings.NewReader(why + "\n")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		warn(fmt.Sprintf("could not move %s to %s/ on %s (%v, %s); it stays in the inbox", f, to, cfg.Host, err, strings.TrimSpace(string(out))))
+	}
 }

@@ -228,3 +228,81 @@ func TestNewAsksBeforeAssigningACSV(t *testing.T) {
 		t.Errorf("asked without listing the tickets:\n%s", printed)
 	}
 }
+
+// inboxFile puts a CSV in the box's inbox the way the run board does.
+func inboxFile(t *testing.T, base, name, body string) string {
+	t.Helper()
+	dir := filepath.Join(base, "o", "r", "inbox")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// The inbox is consumed file by file: a confirmed one assigns its tickets and moves to done/, a
+// declined one and one that does not parse move to rejected/ with the reason beside them.
+func TestNewFromInboxConsumesEveryFile(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, _ := harness(t)
+	boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	inbox := inboxFile(t, base, "20261130-100000-a.csv", "Issue key,Summary\nPLAT-1,Fix the leak\n")
+	inboxFile(t, base, "20261130-100001-b.csv", "Issue key,Summary\nPLAT-2,Declined one\n")
+	inboxFile(t, base, "20261130-100002-c.csv", "Issue key,Summary\nnot a key,x\n")
+	inboxFile(t, base, "20261130-100003-d.csv.tmp", "Issue key,Summary\nPLAT-4,Half written\n")
+	cmd := newCmd()
+	flagAgent, flagInbox = "true", true
+	t.Cleanup(func() { flagInbox = false })
+	out := captureStdout(t)
+	err := runNew(nil, strings.NewReader("y\nn\n"))
+	printed := out()
+	if err != nil {
+		t.Fatalf("new --inbox: %v\n%s", err, printed)
+	}
+	_ = cmd
+	tickets := filepath.Join(base, "o", "r", "tickets")
+	if _, err := os.Stat(filepath.Join(tickets, "PLAT-1", "ticket.md")); err != nil {
+		t.Errorf("the confirmed ticket was not assigned: %v\n%s", err, printed)
+	}
+	for _, k := range []string{"PLAT-2", "PLAT-4"} {
+		if _, err := os.Stat(filepath.Join(tickets, k)); err == nil {
+			t.Errorf("assigned %s", k)
+		}
+	}
+	for p, want := range map[string]string{
+		"done/20261130-100000-a.csv":           "PLAT-1",
+		"rejected/20261130-100001-b.csv.error": "declined by the operator",
+		"rejected/20261130-100002-c.csv.error": "CSV row 2",
+		"20261130-100003-d.csv.tmp":            "PLAT-4",
+	} {
+		if got, err := os.ReadFile(filepath.Join(inbox, p)); err != nil || !strings.Contains(string(got), want) {
+			t.Errorf("%s: want %q, got %q, %v", p, want, got, err)
+		}
+	}
+	if !strings.Contains(printed, "PLAT-1  Fix the leak") {
+		t.Errorf("did not list the tickets before asking:\n%s", printed)
+	}
+}
+
+// A symlinked inbox could point one repo's uploads at another repo's agents.
+func TestNewFromInboxRefusesASymlinkedInbox(t *testing.T) {
+	base, _ := harness(t)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	elsewhere := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(base, "o", "r"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(base, "o", "r", "inbox")); err != nil {
+		t.Fatal(err)
+	}
+	flagInbox = true
+	t.Cleanup(func() { flagInbox = false })
+	captureStdout(t)
+	if err := runNew(nil, strings.NewReader("y\n")); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("want a symlink refusal, got %v", err)
+	}
+}

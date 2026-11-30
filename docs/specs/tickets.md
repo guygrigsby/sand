@@ -327,15 +327,16 @@ It writes `F.tmp` first and renames it to F, so a reader never sees half a file 
   as in `20261130-213401-tickets.csv.error`. The error file holds sand's error, which names the
   bad row.
 
-It sits outside `tickets/` because that directory holds only assignments, one per key. Not built
-yet on the Mac side.
+It sits outside `tickets/` because that directory holds only assignments, one per key. The Mac
+consumes it with `sand new --inbox`, by hand or from a shortcut. The phase 3 sensor will call the
+same code.
 
 An inbox CSV proves nothing about who wrote it. Agents run on the box as the same user and can
 write `inbox/` directly, so a prompt-injected agent could queue tickets that become prompts for new
 agents. The Mac's consumer therefore assigns nothing on its own:
 - It shows the operator every ticket in each inbox CSV and starts no agent until they confirm.
-  This is the same rule `up` already applies to a box branch with no PR. `sand new <csv>` does
-  this today for any CSV, which covers the manual path the page shows until the sensor exists.
+  This is the same rule `up` already applies to a box branch with no PR. Both `sand new --inbox`
+  and `sand new <csv>` do it.
 - It reads only real `<owner>/<repo>` directories and skips a symlinked repo or inbox, so one CSV
   cannot start agents in two repos.
 

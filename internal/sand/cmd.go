@@ -36,6 +36,7 @@ var (
 	flagRepoDir     string
 	flagLogLines    int
 	flagSkillRemote bool
+	flagInbox       bool
 )
 
 // betweenPosts is a base courtesy delay between reply POSTs. The replies endpoint sends
@@ -140,6 +141,7 @@ func newCmd() *cobra.Command {
 	c.Flags().BoolVar(&flagDryRun, "dry-run", false, "show what would be created, change nothing")
 	c.Flags().StringVar(&flagAgent, "agent", "", "run this command on the box instead of the configured harness")
 	c.Flags().StringVar(&flagRepoDir, "repo-dir", "", "repo checkout on the box (default ~/projects/<repo>)")
+	c.Flags().BoolVar(&flagInbox, "inbox", false, "take the CSVs waiting in the box's inbox, asking about each")
 	return c
 }
 
