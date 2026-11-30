@@ -175,7 +175,7 @@ func liveAssignments(cfg Config, repo Target) (map[string]string, error) {
 		return nil, fmt.Errorf("listing the assignments on %s: %w", cfg.Host, err)
 	}
 	live := map[string]string{}
-	for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for l := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		// A directory not named for a key is not an assignment, whatever is in it.
 		if k, a, ok := strings.Cut(l, "\t"); ok && ticketKeyRe.MatchString(k) {
 			live[k] = a

@@ -303,12 +303,10 @@ func runAgents(cfg Config, jobs []*agentJob) []error {
 		fmt.Printf("starting the agent for %s in %s:%s\n", job.label, cfg.Host, job.run.Dir)
 		w := &prefixWriter{mu: &mu, w: os.Stdout, prefix: "[" + job.label + "] "}
 		job.run.Out = w
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			errs[i] = RunAgent(job.run)
 			w.flush()
-		}()
+		})
 	}
 	fmt.Printf("%d agent(s) running; Ctrl-C stops watching, and they keep going on the box\n\n", len(jobs))
 	wg.Wait()

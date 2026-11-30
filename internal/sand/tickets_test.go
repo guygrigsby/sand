@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -96,7 +97,7 @@ echo "Jira: body" > "$d/pr-description.md"
 
 	wt := func(key string) string { return filepath.Join(home, "projects", "r-worktrees", key) }
 	got := strings.Split(strings.TrimSpace(read(t, cwds)), "\n")
-	if len(got) != 2 || !contains(got, wt("PLAT-1")) || !contains(got, wt("PLAT-2")) {
+	if len(got) != 2 || !slices.Contains(got, wt("PLAT-1")) || !slices.Contains(got, wt("PLAT-2")) {
 		t.Errorf("agents ran in %v", got)
 	}
 	for key, want := range map[string][]string{

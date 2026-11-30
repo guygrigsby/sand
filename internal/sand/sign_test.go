@@ -672,7 +672,7 @@ func TestSignRepairsAPreSigningLineageWhenAsked(t *testing.T) {
 	if strings.Count(log, "feature: a") != 1 || strings.Count(log, "feature: d, on the stale lineage") != 1 {
 		t.Errorf("unexpected history:\n%s", log)
 	}
-	for _, sha := range strings.Fields(mustRun(t, dir, "git", "rev-list", "feature", "--not", "origin/main")) {
+	for sha := range strings.FieldsSeq(mustRun(t, dir, "git", "rev-list", "feature", "--not", "origin/main")) {
 		if raw := mustRun(t, dir, "git", "cat-file", "commit", sha); !strings.Contains(raw, "gpgsig") {
 			t.Errorf("unsigned commit remains: %s", short(sha))
 		}
@@ -835,7 +835,7 @@ func TestSignOnlySignsWhatIsNotSignedYet(t *testing.T) {
 	}
 
 	now := map[string]bool{}
-	for _, sha := range strings.Fields(mustRun(t, dir, "git", "rev-list", "feature", "--not", "origin/main")) {
+	for sha := range strings.FieldsSeq(mustRun(t, dir, "git", "rev-list", "feature", "--not", "origin/main")) {
 		now[sha] = true
 		if raw := mustRun(t, dir, "git", "cat-file", "commit", sha); !hasSignature(raw) {
 			t.Errorf("%s came out of the second round unsigned", sha)
@@ -1239,7 +1239,7 @@ func TestHasSignatureIgnoresTheMessage(t *testing.T) {
 // rebase would flatten and commit-tree preserves, with the rewritten hashes dropped.
 func countParents(log string) string {
 	var lines []string
-	for _, line := range strings.Split(strings.TrimSpace(log), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(log), "\n") {
 		fields := strings.Fields(line)
 		n := 0
 		for _, f := range fields {

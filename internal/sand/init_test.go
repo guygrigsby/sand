@@ -129,7 +129,7 @@ func TestInitChecksTheGPGKeyIsOnTheAccount(t *testing.T) {
 
 	// The fingerprint, read straight out of gpg rather than through the parser under test.
 	var fpr string
-	for _, line := range strings.Split(mustRun(t, dir, "gpg", "--batch", "--with-colons", "--list-secret-keys"), "\n") {
+	for line := range strings.SplitSeq(mustRun(t, dir, "gpg", "--batch", "--with-colons", "--list-secret-keys"), "\n") {
 		if f := strings.Split(line, ":"); f[0] == "fpr" && fpr == "" {
 			fpr = f[9]
 		}

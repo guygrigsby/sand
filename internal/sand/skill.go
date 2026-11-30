@@ -167,7 +167,7 @@ func InstallSkillRemote(host string) (RemoteSkill, error) {
 		return got, fmt.Errorf("installing the skill on %s: %w (%s)", host, err, strings.TrimSpace(errs.String()))
 	}
 
-	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(out.String()), "\n") {
 		// Verb first and the path last, unsplit: a $HOME with a space in it is not this
 		// tool's problem to have, but it is not worth a parse that mangles it either.
 		verb, rest, _ := strings.Cut(strings.TrimSpace(line), " ")

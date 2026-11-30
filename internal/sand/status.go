@@ -179,7 +179,7 @@ func boxStatus(o StatusOpts) boxState {
 		s.Err = fmt.Errorf("ssh %s: %w", o.Cfg.Host, err)
 		return s
 	}
-	for _, line := range strings.Split(string(out), "\n") {
+	for line := range strings.SplitSeq(string(out), "\n") {
 		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
 		if !ok {
 			continue

@@ -75,8 +75,7 @@ func concurrently(checks ...func(*gaps)) []*gaps {
 	var wg sync.WaitGroup
 	for i, check := range checks {
 		found[i] = &gaps{}
-		wg.Add(1)
-		go func() { defer wg.Done(); check(found[i]) }()
+		wg.Go(func() { check(found[i]) })
 	}
 	wg.Wait()
 	return found
@@ -375,7 +374,7 @@ func gpgSecretKeyIDs(want string) ([]string, error) {
 // this that can be wrong in a way a machine notices.
 func parseGPGColons(out string) []string {
 	var ids []string
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		f := strings.Split(strings.TrimSpace(line), ":")
 		switch {
 		case (f[0] == "sec" || f[0] == "ssb") && len(f) > 4 && f[4] != "":

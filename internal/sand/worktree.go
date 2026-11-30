@@ -103,7 +103,7 @@ func boxWorktree(host, repoDir, branch string) (boxCheckout, error) {
 func parseWorktrees(raw string) []worktree {
 	var all []worktree
 	var wt worktree
-	for _, field := range strings.Split(raw, "\x00") {
+	for field := range strings.SplitSeq(raw, "\x00") {
 		switch {
 		case field == "":
 			if wt.dir != "" {

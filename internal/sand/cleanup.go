@@ -26,7 +26,7 @@ func cleanup(o cleanupOpts) error {
 		return err
 	}
 	var branches []string
-	for _, branch := range strings.Split(refs, "\n") {
+	for branch := range strings.SplitSeq(refs, "\n") {
 		if recoveryBranch.MatchString(branch) {
 			branches = append(branches, branch)
 			fmt.Fprintln(o.Out, branch)

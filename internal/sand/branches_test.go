@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -143,7 +144,7 @@ echo "working in $(basename "$(pwd)")"
 		t.Fatalf("pull: %v\n%s", err, out())
 	}
 	got := strings.Split(strings.TrimSpace(read(t, cwds)), "\n")
-	if len(got) != 2 || !(contains(got, topic) && contains(got, other)) {
+	if len(got) != 2 || !(slices.Contains(got, topic) && slices.Contains(got, other)) {
 		t.Errorf("agents ran in %v, want %s and %s", got, topic, other)
 	}
 	printed := out()
@@ -157,15 +158,6 @@ echo "working in $(basename "$(pwd)")"
 			t.Errorf("no threads for #%s: %v", n, err)
 		}
 	}
-}
-
-func contains(all []string, s string) bool {
-	for _, a := range all {
-		if a == s {
-			return true
-		}
-	}
-	return false
 }
 
 func TestPushPostsEveryPRsReplies(t *testing.T) {
@@ -363,7 +355,7 @@ func TestBoxBranchesRefusesTwoPRsForOneBranch(t *testing.T) {
 	out := captureStdout(t)
 	var ran []string
 	err := eachBoxPR(func(args []string) error { ran = append(ran, args[0]); return nil })
-	if contains(ran, "42") || contains(ran, "44") {
+	if slices.Contains(ran, "42") || slices.Contains(ran, "44") {
 		t.Errorf("acted on topic with two PRs: %v", ran)
 	}
 	if err == nil || !strings.Contains(out(), "#42 and #44") {
