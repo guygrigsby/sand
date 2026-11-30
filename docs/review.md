@@ -1,8 +1,7 @@
 # PR review comments: `sand pr review`, `sand comments pull` / `push`
 
-All three commands accept `--worktree <sandbox-path>` to resolve the PR from that worktree's branch.
-An explicit PR must match the selected branch and repository. Pull starts its agent in the selected worktree.
-The flag cannot accompany `--repo-dir`. PR files keep their existing paths and repo lock because different worktrees can share the same drafts.
+Pull starts its agent in the box worktree for the PR's branch, else the primary checkout
+(`docs/workflow.md`). PR files keep their paths and the repo lock because worktrees share the drafts.
 
 ## New comments: `sand pr review`
 
