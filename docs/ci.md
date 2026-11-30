@@ -9,6 +9,12 @@ and `--all`.
 The agent starts in the box worktree for the PR's branch, else the primary checkout
 (`docs/workflow.md`).
 
+- **One check reported for two events is one check.** A workflow on both `push` and
+  `pull_request` shows up twice in `gh pr checks` for the same commit, with the same workflow and
+  name, so the same file. Pull used to refuse the whole PR over it. Now the reports collapse: a
+  failing one wins over a passing one, then the later run. One file per event was the other
+  option, and it would have had the agent fix one failure twice.
+
 - **There is no `ci push`, and that is the design, not a missing half.** A review thread is a
   conversation and a reply belongs on it. A red check is not: the answer to it is a commit, which
   leaves the box the way every other commit does, through `sand up`, and CI running again on the

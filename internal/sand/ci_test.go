@@ -430,3 +430,23 @@ func TestCIRerunPreservesLegacyNotesButResetsFixed(t *testing.T) {
 		t.Fatalf("duplicated legacy file: %v, %v", paths, err)
 	}
 }
+
+// A workflow that runs on both push and pull_request reports the same check twice, one per
+// event, on one commit. That is one failure, and pull refused to write either.
+func TestCIPullCollapsesOneCheckReportedForTwoEvents(t *testing.T) {
+	remoteBase, _ := harness(t)
+	setChecks(t, `[
+ {"name":"check","workflow":"check","bucket":"fail","state":"FAILURE","event":"push",
+  "link":"https://github.com/o/r/actions/runs/1/job/1","completedAt":"2026-08-31T10:00:00Z"},
+ {"name":"check","workflow":"check","bucket":"fail","state":"FAILURE","event":"pull_request",
+  "link":"https://github.com/o/r/actions/runs/2/job/2","completedAt":"2026-08-31T10:01:00Z"}
+]`)
+	captureStdout(t)
+	if err := runCIPull(pr42); err != nil {
+		t.Fatalf("ci pull: %v", err)
+	}
+	f := read(t, filepath.Join(ciDir(remoteBase), (CIFailure{Meta: CIMeta{Workflow: "check", Check: "check"}}).Filename()))
+	if !strings.Contains(f, `run_id: "2"`) {
+		t.Errorf("did not keep the later run:\n%s", f)
+	}
+}
