@@ -54,7 +54,7 @@ func TestCIPullWritesTheFailingChecks(t *testing.T) {
 	remoteBase, _ := harness(t)
 	captureStdout(t)
 
-	if err := runCIPull(nil); err != nil {
+	if err := runCIPull(pr42); err != nil {
 		t.Fatalf("ci pull: %v", err)
 	}
 
@@ -107,7 +107,7 @@ func TestCIPullWritesTheFailingChecks(t *testing.T) {
 	}
 
 	flagAll = true
-	if err := runCIPull(nil); err != nil {
+	if err := runCIPull(pr42); err != nil {
 		t.Fatalf("ci pull --all: %v", err)
 	}
 	if index := read(t, filepath.Join(dir, "index.md")); !strings.Contains(index, "| vet |") {
@@ -130,7 +130,7 @@ func TestCIPullTailsTheLogAndSaysSo(t *testing.T) {
 	flagLogLines = 5
 	captureStdout(t)
 
-	if err := runCIPull(nil); err != nil {
+	if err := runCIPull(pr42); err != nil {
 		t.Fatalf("ci pull: %v", err)
 	}
 
@@ -151,7 +151,7 @@ func TestCIPullTailsTheLogAndSaysSo(t *testing.T) {
 func TestCIPullKeepsNotesAndRefreshesAGreenCheck(t *testing.T) {
 	remoteBase, _ := harness(t)
 	captureStdout(t)
-	if err := runCIPull(nil); err != nil {
+	if err := runCIPull(pr42); err != nil {
 		t.Fatalf("ci pull: %v", err)
 	}
 
@@ -164,7 +164,7 @@ func TestCIPullKeepsNotesAndRefreshesAGreenCheck(t *testing.T) {
 
 	setChecks(t, greenChecks)
 	out := captureStdout(t)
-	if err := runCIPull(nil); err != nil {
+	if err := runCIPull(pr42); err != nil {
 		t.Fatalf("re-pull: %v", err)
 	}
 
@@ -204,7 +204,7 @@ func TestCIPullStartsTheAgentAndReportsBack(t *testing.T) {
 
 	flagNoAgent, flagAgent = false, agent
 	out := captureStdout(t)
-	if err := runCIPull(nil); err != nil {
+	if err := runCIPull(pr42); err != nil {
 		t.Fatalf("ci pull: %v", err)
 	}
 
@@ -244,7 +244,7 @@ func TestCIPullSkipsTheAgentWhenNothingFailed(t *testing.T) {
 	flagAgent = filepath.Join(t.TempDir(), "never-runs") // running this would fail
 	out := captureStdout(t)
 
-	if err := runCIPull(nil); err != nil {
+	if err := runCIPull(pr42); err != nil {
 		t.Fatalf("ci pull: %v", err)
 	}
 	if printed := out(); !strings.Contains(printed, "nothing to fix") {
@@ -256,7 +256,7 @@ func TestCIPullDryRunTouchesNothing(t *testing.T) {
 	remoteBase, _ := harness(t)
 	flagDryRun = true
 	captureStdout(t)
-	if err := runCIPull(nil); err != nil {
+	if err := runCIPull(pr42); err != nil {
 		t.Fatalf("ci pull: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(remoteBase, "o")); !os.IsNotExist(err) {
@@ -311,7 +311,7 @@ func TestFetchChecksIgnoresGHsExitStatus(t *testing.T) {
 func TestCIRetryAfterFailedFix(t *testing.T) {
 	base, _ := harness(t)
 	captureStdout(t)
-	if err := runCIPull(nil); err != nil {
+	if err := runCIPull(pr42); err != nil {
 		t.Fatal(err)
 	}
 	paths, _ := filepath.Glob(filepath.Join(ciDir(base), "ci-*.md"))
@@ -326,7 +326,7 @@ func TestCIRetryAfterFailedFix(t *testing.T) {
 	flagAgent = "/bin/true"
 	flagRepoDir = t.TempDir()
 	out := captureStdout(t)
-	if err := runCIPull(nil); err != nil {
+	if err := runCIPull(pr42); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(out(), "nothing to fix, so no agent started") {
@@ -336,7 +336,7 @@ func TestCIRetryAfterFailedFix(t *testing.T) {
 func TestCINotesAreNotAFix(t *testing.T) {
 	base, _ := harness(t)
 	captureStdout(t)
-	if err := runCIPull(nil); err != nil {
+	if err := runCIPull(pr42); err != nil {
 		t.Fatal(err)
 	}
 	paths, _ := filepath.Glob(filepath.Join(ciDir(base), "ci-*.md"))
@@ -349,7 +349,7 @@ func TestCINotesAreNotAFix(t *testing.T) {
 	flagAgent = "/bin/true"
 	flagRepoDir = t.TempDir()
 	out := captureStdout(t)
-	if err := runCIPull(nil); err != nil {
+	if err := runCIPull(pr42); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(out(), "nothing to fix, so no agent started") {
@@ -360,7 +360,7 @@ func TestCICollidingNames(t *testing.T) {
 	base, _ := harness(t)
 	captureStdout(t)
 	setChecks(t, `[{"name":"build/linux","bucket":"fail","link":"https://example.test/a"},{"name":"build:linux","bucket":"fail","link":"https://example.test/b"}]`)
-	if err := runCIPull(nil); err != nil {
+	if err := runCIPull(pr42); err != nil {
 		t.Fatal(err)
 	}
 	paths, err := filepath.Glob(filepath.Join(ciDir(base), "ci-*.md"))
@@ -376,7 +376,7 @@ func TestCISameNameDifferentWorkflows(t *testing.T) {
 	base, _ := harness(t)
 	captureStdout(t)
 	setChecks(t, `[{"name":"build","workflow":"Linux","bucket":"fail","link":"https://example.test/a"},{"name":"build","workflow":"Mac","bucket":"fail","link":"https://example.test/b"}]`)
-	if err := runCIPull(nil); err != nil {
+	if err := runCIPull(pr42); err != nil {
 		t.Fatal(err)
 	}
 	paths, err := filepath.Glob(filepath.Join(ciDir(base), "ci-*.md"))
@@ -393,7 +393,7 @@ func TestCIRerunPreservesLegacyNotesButResetsFixed(t *testing.T) {
 	captureStdout(t)
 	checks := `[{"name":"build","workflow":"CI","bucket":"fail","state":"FAILURE","link":"https://github.com/o/r/actions/runs/7788/job/1","completedAt":"2026-08-31T10:00:00Z"}]`
 	setChecks(t, checks)
-	if err := runCIPull(nil); err != nil {
+	if err := runCIPull(pr42); err != nil {
 		t.Fatal(err)
 	}
 	paths, err := filepath.Glob(filepath.Join(ciDir(base), "ci-*.md"))
@@ -408,14 +408,14 @@ func TestCIRerunPreservesLegacyNotesButResetsFixed(t *testing.T) {
 	if err := os.WriteFile(legacy, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := runCIPull(nil); err != nil {
+	if err := runCIPull(pr42); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(read(t, legacy), "status: fixed") {
 		t.Fatal("same run lost its fixed marking")
 	}
 	setChecks(t, strings.Replace(checks, "10:00:00Z", "11:00:00Z", 1))
-	if err := runCIPull(nil); err != nil {
+	if err := runCIPull(pr42); err != nil {
 		t.Fatal(err)
 	}
 	got, err := ParseCIFailure(read(t, legacy))

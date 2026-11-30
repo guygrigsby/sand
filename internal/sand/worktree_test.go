@@ -43,12 +43,12 @@ func TestBoxWorktreeFindsTheBranch(t *testing.T) {
 		"nowhere": "projects/repo",
 		"":        "projects/repo",
 	} {
-		if got := boxWorktree("box", "projects/repo", branch); got != want {
+		if got := boxWorktree("box", "projects/repo", branch).dir; got != want {
 			t.Errorf("boxWorktree(%q) = %q, want %q", branch, got, want)
 		}
 	}
 	t.Setenv("SAND_SSH", "false")
-	if got := boxWorktree("box", "projects/repo", "topic"); got != "projects/repo" {
+	if got := boxWorktree("box", "projects/repo", "topic").dir; got != "projects/repo" {
 		t.Errorf("unreachable box gave %q, want the primary checkout", got)
 	}
 }

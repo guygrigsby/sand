@@ -21,7 +21,7 @@ func (t Target) prDraftPath(base string) string {
 	if t.Number > 0 {
 		return t.issuePath(base)
 	}
-	return path.Join(base, segment(t.Owner), segment(t.Repo), "pr-draft")
+	return path.Join(base, segment(t.Owner), segment(t.Repo), "pr-draft", branchPath(t.Branch))
 }
 
 // issueBranch is the one branch name sand both writes and reads: `new` creates it, and `up`
@@ -138,70 +138,24 @@ func runNew(args []string) error {
 	return nil
 }
 
-func setupPRCreate() (Config, Target, error) {
-	cfg, err := Resolve(flagHost, flagRemoteDir)
-	if err != nil {
-		return cfg, Target{}, err
+// draftTarget is the PR a branch with none would open. A branch named for an issue takes its
+// number, which is where its draft lives and what its title falls back to. Without a prefix
+// configured no branch is an issue's, which costs a branch named for one only that fallback.
+func draftTarget(cfg Config, b boxBranch) (Target, error) {
+	t := b.target
+	if cfg.BranchPrefix == "" {
+		return t, nil
 	}
-	target, found, err := currentBranchPR()
-	if err != nil {
-		return cfg, Target{}, err
-	}
-	if found {
-		return cfg, Target{}, fmt.Errorf("%s already has PR #%d", target.Branch, target.Number)
-	}
-	if number, ok := issueNumberFromBranch(cfg.BranchPrefix, target.Branch); ok {
-		issue, err := fetchIssue(number)
-		if err != nil {
-			return cfg, Target{}, err
-		}
-		target.Number, target.Title, target.URL = number, issue.Title, issue.URL
-	}
-	return cfg, target, nil
-}
-
-func setupUp(args []string) (Config, Target, bool, error) {
-	cfg, err := Resolve(flagHost, flagRemoteDir)
-	if err != nil {
-		return cfg, Target{}, false, err
-	}
-	arg, err := prArg(args)
-	if err != nil {
-		return cfg, Target{}, false, err
-	}
-	if arg != "" {
-		target, err := ResolveTarget(arg)
-		if err != nil {
-			return cfg, Target{}, false, err
-		}
-		if err := target.LoadURL(); err != nil {
-			return cfg, Target{}, false, err
-		}
-		return cfg, target, false, nil
-	}
-	target, found, err := currentBranchPR()
-	if err != nil {
-		return cfg, Target{}, false, err
-	}
-	if found {
-		return cfg, target, false, nil
-	}
-
-	branch := target.Branch
-	if err := requireBranchPrefix(cfg); err != nil {
-		return cfg, Target{}, false, err
-	}
-	number, ok := issueNumberFromBranch(cfg.BranchPrefix, branch)
+	number, ok := issueNumberFromBranch(cfg.BranchPrefix, t.Branch)
 	if !ok {
-		return cfg, Target{}, false, fmt.Errorf("no open PR for branch %q in %s and its name does not identify an issue "+
-			"(want %s<issue>-<title>; `sand config set branch_prefix <yours>` if that prefix is not yours)",
-			branch, target.Slug(), branchPrefix(cfg.BranchPrefix))
+		return t, nil
 	}
-	issue, issueErr := fetchIssue(number)
-	if issueErr != nil {
-		return cfg, Target{}, false, issueErr
+	is, err := fetchIssue(number)
+	if err != nil {
+		return Target{}, err
 	}
-	return cfg, Target{Owner: issue.Owner, Repo: issue.Repo, Number: number, Title: issue.Title, URL: issue.URL, Branch: branch}, true, nil
+	t.Number, t.Title, t.URL = number, is.Title, is.URL
+	return t, nil
 }
 
 type prDraft struct {
@@ -229,7 +183,7 @@ func loadPRDraft(cfg Config, target Target, requireTitle bool) (prDraft, error) 
 	defer os.RemoveAll(dir)
 	body, err := os.ReadFile(filepath.Join(dir, "pr-description.md"))
 	if err != nil || strings.TrimSpace(string(body)) == "" {
-		return prDraft{}, fmt.Errorf("%s:%s/pr-description.md is missing or empty; have the sandbox agent write the PR description first", cfg.Host, remote)
+		return prDraft{}, fmt.Errorf("%w: no PR draft at %s:%s; `sand pr create` drafts one", errNothingToDo, cfg.Host, remote)
 	}
 	title := target.Title
 	if b, titleErr := os.ReadFile(filepath.Join(dir, "pr-title.txt")); titleErr == nil {

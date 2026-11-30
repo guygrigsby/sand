@@ -36,6 +36,7 @@ type StatusOpts struct {
 	Base    string
 	Box     string // the box's checkout as a git URL, empty when there is no host or no checkout
 	RepoDir string // the checkout on the box, empty for the default ~/projects/<repo>
+	Lock    string // the agent lock of that checkout, empty for the repo's
 	Out     io.Writer
 }
 
@@ -171,7 +172,7 @@ func boxStatus(o StatusOpts) boxState {
 	}
 
 	dir := cmp.Or(o.RepoDir, checkoutDir(o.Target))
-	lock := remoteQuote(agentLock(o.Cfg.RemoteDir, o.Target.Repo))
+	lock := remoteQuote(cmp.Or(o.Lock, agentLock(o.Cfg.RemoteDir, o.Target.Repo)))
 	probe := fmt.Sprintf(boxProbe, remoteQuote(dir), lock, lock)
 	out, err := exec.Command(sshBin(), o.Cfg.Host, probe).Output()
 	if err != nil {

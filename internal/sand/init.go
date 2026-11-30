@@ -471,14 +471,14 @@ func checkBox(g *gaps, cfg Config) {
 // checkBoxCheckout asks the box's checkout of this repo the one question that proves git can
 // talk to it at all, which is what the import at the top of every signing run needs.
 func checkBoxCheckout(g *gaps) {
-	boxURL, _, boxDir := thisRepoOnBox("")
+	boxURL, _, co := thisRepoOnBox("")
 	if boxURL == "" {
 		return // not in a repo: checkThisCheckout says so, and once is enough
 	}
 	branch, err := boxCurrentBranch(gitCmd{out: io.Discard}, boxURL)
 	if err != nil {
 		g.gap(fmt.Sprintf("no git checkout at %s that git can read: %v", boxURL, firstLine(err.Error(), 200)),
-			fmt.Sprintf("on the box: git clone <url> %s", boxDir))
+			fmt.Sprintf("on the box: git clone <url> %s", co.dir))
 		return
 	}
 	g.ok("box has a checkout at %s, on %s", boxURL, cmp.Or(branch, "a detached HEAD"))

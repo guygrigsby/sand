@@ -15,7 +15,7 @@ import (
 
 // boxCheckout is the box: a working clone, not a bare repo, because status asks it what branch
 // it is on and how dirty it is.
-func boxCheckout(t *testing.T, from, branch string) string {
+func newBoxCheckout(t *testing.T, from, branch string) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "box-repo")
 	mustRun(t, from, "git", "clone", "--quiet", from, dir)
@@ -30,12 +30,15 @@ func statusOpts(t *testing.T, box string, out *bytes.Buffer) StatusOpts {
 	if err != nil {
 		t.Fatal(err)
 	}
-	target, hasPR, err := currentBranchPR()
+	target, err := ResolveTarget("42")
+	if err == nil && os.Getenv("GH_PR_MISSING") == "" {
+		err = target.LoadURL()
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
 	return StatusOpts{
-		Cfg: cfg, Target: target, HasPR: hasPR,
+		Cfg: cfg, Target: target, HasPR: true,
 		Remote: "origin", Base: "main",
 		Box: box, RepoDir: box, Out: out,
 	}
@@ -43,7 +46,7 @@ func statusOpts(t *testing.T, box string, out *bytes.Buffer) StatusOpts {
 
 func TestStatusSeesAPreSigningLineage(t *testing.T) {
 	dir, _ := signRepo(t)
-	box := boxCheckout(t, dir, "feature") // the box's copy, taken before anything is signed
+	box := newBoxCheckout(t, dir, "feature") // the box's copy, taken before anything is signed
 	harness(t)
 
 	// Sign and push without realigning the box, which is exactly the round that leaves the two
@@ -74,7 +77,7 @@ func TestStatusSeesAPreSigningLineage(t *testing.T) {
 func TestStatusSaysPullWhenGitHubHasAThreadTheBoxHasNot(t *testing.T) {
 	dir, _ := signRepo(t)
 	mustRun(t, dir, "git", "switch", "--quiet", "main")
-	box := boxCheckout(t, dir, "main")
+	box := newBoxCheckout(t, dir, "main")
 	harness(t)
 
 	var out bytes.Buffer
@@ -99,11 +102,11 @@ func TestStatusSaysPullWhenGitHubHasAThreadTheBoxHasNot(t *testing.T) {
 func TestStatusCountsADraftedReplyAndSaysUp(t *testing.T) {
 	dir, _ := signRepo(t)
 	mustRun(t, dir, "git", "switch", "--quiet", "main")
-	box := boxCheckout(t, dir, "main")
+	box := newBoxCheckout(t, dir, "main")
 	remoteBase, _ := harness(t)
 
 	// Pull writes the thread files to the box; then answer one, the way an agent there would.
-	if err := runPull(nil); err != nil {
+	if err := runPull(pr42); err != nil {
 		t.Fatalf("pull: %v", err)
 	}
 	file := filepath.Join(remoteBase, "o", "r", "pr-42", "c-2043881.md")
@@ -131,13 +134,15 @@ func TestStatusCountsADraftedReplyAndSaysUp(t *testing.T) {
 func TestStatusWithNoPRSkipsGitHubAndSaysSo(t *testing.T) {
 	dir, _ := signRepo(t)
 	mustRun(t, dir, "git", "switch", "--quiet", "main")
-	box := boxCheckout(t, dir, "main")
+	box := newBoxCheckout(t, dir, "main")
 	harness(t)
 	t.Setenv("GH_PR_MISSING", "1")
 	flagPR = ""
 
 	var out bytes.Buffer
-	if err := Status(statusOpts(t, box, &out)); err != nil {
+	o := statusOpts(t, box, &out)
+	o.Target, o.HasPR = Target{Owner: "o", Repo: "r", Branch: "main"}, false // a box branch with no PR
+	if err := Status(o); err != nil {
 		t.Fatalf("status: %v\n%s", err, out.String())
 	}
 	got := out.String()
