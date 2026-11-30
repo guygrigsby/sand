@@ -1,0 +1,147 @@
+package sand
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// testRun is an AgentRun in a fresh checkout under the harness, running argv.
+func testRun(t *testing.T, argv ...string) AgentRun {
+	t.Helper()
+	base, _ := harness(t)
+	co := t.TempDir()
+	return AgentRun{
+		Host: "box", Dir: co, Lock: filepath.Join(base, "locks", "r.lock"),
+		Command: argv, Prompt: "the prompt", Kind: "review", Session: "11111111-2222-4333-8444-555555555555",
+		Unit: "sand-r-" + runID(), RunDir: filepath.Join(base, "o", "r", "runs", "1"), Out: &lockedBuffer{},
+	}
+}
+
+// lockedBuffer is a bytes.Buffer two goroutines can write: RunAgent's stream and ssh's stderr.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+func waitFor(t *testing.T, path string) {
+	t.Helper()
+	for range 100 {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("%s never appeared", path)
+}
+
+func TestRunRecordsItsStartAndItsEnd(t *testing.T) {
+	r := testRun(t, "sh", "-c", `echo "in $(pwd)"`)
+	if err := RunAgent(r); err != nil {
+		t.Fatalf("run: %v\n%s", err, r.Out)
+	}
+	rec := read(t, filepath.Join(r.RunDir, "run.md"))
+	for _, want := range []string{"kind: review", "session: 11111111-2222-4333-8444-555555555555", "unit: " + r.Unit, "the prompt"} {
+		if !strings.Contains(rec, want) {
+			t.Errorf("run.md missing %q:\n%s", want, rec)
+		}
+	}
+	if end := read(t, filepath.Join(r.RunDir, "end.md")); !strings.Contains(end, "outcome: finished") {
+		t.Errorf("end.md:\n%s", end)
+	}
+	if out := r.Out.(*lockedBuffer).String(); !strings.Contains(out, "in "+r.Dir) {
+		t.Errorf("the log was not streamed back:\n%s\nlog file:\n%s", out, read(t, filepath.Join(r.RunDir, "log")))
+	}
+}
+
+// The point of a unit: losing the watcher loses nothing. The ssh that follows the log drops at
+// once, and the agent still finishes and records its end.
+func TestRunOutlivesItsWatcher(t *testing.T) {
+	r := testRun(t, "sh", "-c", "sleep 0.5; echo done")
+	ssh := filepath.Join(t.TempDir(), "ssh-drops-follow")
+	if err := os.WriteFile(ssh, []byte("#!/bin/sh\nshift\ncase \"$*\" in *follow*) exit 255 ;; esac\nexec /bin/sh -c \"$*\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SAND_SSH", ssh)
+	err := RunAgent(r)
+	if err == nil || !strings.Contains(err.Error(), "keeps running as "+r.Unit) {
+		t.Fatalf("want a lost-connection error naming the unit, got %v", err)
+	}
+	waitFor(t, filepath.Join(r.RunDir, "end.md"))
+	if end := read(t, filepath.Join(r.RunDir, "end.md")); !strings.Contains(end, "outcome: finished") {
+		t.Errorf("end.md:\n%s", end)
+	}
+	if log := read(t, filepath.Join(r.RunDir, "log")); !strings.Contains(log, "done") {
+		t.Errorf("log:\n%s", log)
+	}
+}
+
+func TestRunStoppedIsRecordedAsStopped(t *testing.T) {
+	r := testRun(t, "sh", "-c", "sleep 30") // the prompt lands in $0
+	go func() {
+		waitFor(t, filepath.Join(os.Getenv("FAKE_SYSTEMD"), r.Unit, "child"))
+		_ = exec.Command("systemctl", "--user", "stop", r.Unit).Run()
+	}()
+	err := RunAgent(r)
+	if err == nil || !strings.Contains(err.Error(), "was stopped") {
+		t.Fatalf("want a stopped error, got %v\n%s\nlog: %s", err, r.Out, read(t, filepath.Join(r.RunDir, "log")))
+	}
+	if end := read(t, filepath.Join(r.RunDir, "end.md")); !strings.Contains(end, "outcome: stopped") {
+		t.Errorf("end.md:\n%s", end)
+	}
+}
+
+func TestRunPassesTheHarnessStatusThrough(t *testing.T) {
+	r := testRun(t, "sh", "-c", "exit 7")
+	err := RunAgent(r)
+	if exitCode(err) != 7 && (err == nil || !strings.Contains(err.Error(), "exit status 7")) {
+		t.Fatalf("want exit status 7, got %v", err)
+	}
+	if end := read(t, filepath.Join(r.RunDir, "end.md")); !strings.Contains(end, "outcome: failed") || !strings.Contains(end, "exit_code: 7") {
+		t.Errorf("end.md:\n%s", end)
+	}
+}
+
+// The fakes stand in for systemd everywhere else, so this is the one test that the unit
+// properties run.sh writes mean to systemd what the fakes take them to. It needs a user
+// manager, which CI does not have.
+func TestRunScriptUnderRealSystemd(t *testing.T) {
+	if exec.Command("systemctl", "--user", "show-environment").Run() != nil {
+		t.Skip("no systemd user manager here")
+	}
+	dir := t.TempDir()
+	run := filepath.Join(dir, "run dir")
+	unit := "sand-test-" + runID()
+	script := func(args ...string) *exec.Cmd {
+		c := exec.Command("sh", append([]string{"-s", "--"}, args...)...)
+		c.Stdin = strings.NewReader(runScript)
+		return c
+	}
+	if out, err := script("start", unit, dir, run, filepath.Join(dir, "lock"), "sh", "-c", "echo real; exit 3").CombinedOutput(); err != nil {
+		t.Fatalf("start: %v\n%s", err, out)
+	}
+	out, err := script("follow", unit, run).Output()
+	if exitCode(err) != 3 || !strings.Contains(string(out), "real") {
+		t.Errorf("follow: status %d, output %q", exitCode(err), out)
+	}
+	if end := read(t, filepath.Join(run, "end.md")); !strings.Contains(end, "exit_code: 3") {
+		t.Errorf("end.md:\n%s", end)
+	}
+}

@@ -167,7 +167,9 @@ slot. Read the earlier reply in the conversation before drafting the next one.
 
 `sand comments pull` and `sand ci pull` start an agent here as soon as they have written the
 files, in the repo checkout the PR is about (`~/projects/<repo>`), with a prompt naming the
-directory. If that is you, nobody is watching the terminal: work every pending item, then finish
+directory. You run as a `systemd --user` unit, with your output in
+`~/.sand/<owner>/<repo>/runs/<id>/log`, so you keep going when the Mac disconnects. If that is
+you, nobody is watching the terminal: work every pending item, then finish
 by saying which you dealt with and which you left and why. The Mac reads the files back and
 prints that list either way. Nothing changes about the loops below; a human who ran
 `pull --no-agent` and then asked you the same thing gets the same work.

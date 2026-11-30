@@ -46,9 +46,10 @@ See [tickets domain model](../specs/tickets.md) for every object and field.
 
 - **Jira.** A ticket parser on the Mac reads a CSV by header name, or the `sand new` prompt.
   No Jira credential exists anywhere, and no Jira field name leaves the parser.
-- **systemd.** A box script, `~/.sand/bin/sand-run`, is the one implementation of starting,
-  stopping and ending a run. It maps a run to a transient unit and the unit's exit to `end.md`.
-  The Mac writes it over ssh with the skill, so the box still runs no `sand`.
+- **systemd.** A box script, `run.sh`, is the one implementation of starting, following and
+  ending a run. It maps a run to a transient unit and the unit's exit to `end.md`. The Mac sends
+  it on stdin with every call, so the box still runs no `sand`. The orchestrator will need it
+  installed (phase 4), written by the Mac like the skill.
 - **Harness.** The existing harness table gains each harness's session flag. Both take a
   session id given in advance (`claude --session-id`, `pi --session-id`), so sand assigns it and
   resume never depends on parsing output.
@@ -75,7 +76,9 @@ See [tickets domain model](../specs/tickets.md) for every object and field.
    withdraw an assignment. It cannot publish: that needs the key and `gh`, which are on the Mac.
 
 Phasing:
-- First, runs become units, with run ends, behind the existing pull commands.
+- First, runs become units, with run ends, behind the existing pull commands. Built: runs live
+  under `runs/<id>/` rather than inside a ticket's directory, because review and CI runs exist
+  without an assignment. A run names its ticket instead.
 - Then tickets and assignments through `sand new`.
 - Then the Mac sensor and draft publication.
 - Then the orchestrator skill.

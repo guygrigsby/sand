@@ -4,11 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -247,7 +250,7 @@ func draftPR(cfg Config, b boxBranch) (*agentJob, error) {
 	if strings.TrimSpace(string(out)) == "0" {
 		return nil, fmt.Errorf("%w: no commits over %s yet", errNothingToDo, base)
 	}
-	run, err := agentRun(cfg, target, co, prPrompt(target, draftDir, flagRemote, flagBase))
+	run, err := agentRun(cfg, target, co, "description", prPrompt(target, draftDir, flagRemote, flagBase))
 	if err != nil {
 		return nil, err
 	}
@@ -753,10 +756,10 @@ func commentsCmd() *cobra.Command {
 			"context) for a PR and writes them to <remote-dir>/<owner>/<repo>/pr-<n>/ on the\n" +
 			"sandbox, one markdown file per thread. Safe to re-run: replies already drafted on\n" +
 			"the box are preserved.\n\n" +
-			"Then starts an agent on the box in that repo's checkout to work the threads, and\n" +
-			"holds the ssh open, streaming what it does. Ctrl-C stops watching and stops the\n" +
-			"agent; the files stay, so a re-run picks up where it left off. --no-agent leaves\n" +
-			"the files for a human or an agent already sitting on the box.",
+			"Then starts an agent on the box in that repo's checkout to work the threads, as a\n" +
+			"systemd --user unit, and streams its log. Ctrl-C stops watching; the agent keeps\n" +
+			"going on the box. --no-agent leaves the files for a human or an agent already\n" +
+			"sitting on the box.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error { return runPull(args) },
 	}
@@ -947,7 +950,7 @@ func ciTarget(cfg Config, target Target) (*agentJob, error) {
 	start := !flagNoAgent && pending > 0
 	var run AgentRun
 	if start {
-		if run, err = agentRun(cfg, target, co, ciPrompt(target, ciPath, pending)); err != nil {
+		if run, err = agentRun(cfg, target, co, "ci", ciPrompt(target, ciPath, pending)); err != nil {
 			return nil, err
 		}
 	}
@@ -1261,11 +1264,13 @@ func targetCheckout(cfg Config, target Target) (boxCheckout, error) {
 // agentRun is the agent both pulls start: same box, same checkout, same lock, only the prompt
 // differs. One place, because the lock is the part that must not vary — two pulls that named
 // it differently would each think they were the only agent in the tree.
-func agentRun(cfg Config, target Target, co boxCheckout, prompt string) (AgentRun, error) {
-	argv := strings.Fields(flagAgent)
+func agentRun(cfg Config, target Target, co boxCheckout, kind, prompt string) (AgentRun, error) {
+	id := runID()
+	argv, session := strings.Fields(flagAgent), ""
 	if len(argv) == 0 {
+		session = newSessionID()
 		var err error
-		if argv, err = agentCommand(cfg); err != nil {
+		if argv, err = agentCommand(cfg, session); err != nil {
 			return AgentRun{}, err
 		}
 	}
@@ -1275,8 +1280,29 @@ func agentRun(cfg Config, target Target, co boxCheckout, prompt string) (AgentRu
 		Lock:    co.lock(cfg.RemoteDir, target.Repo),
 		Command: argv,
 		Prompt:  prompt,
+		Kind:    kind,
+		Session: session,
+		Unit:    "sand-" + segment(target.Repo) + "-" + id,
+		RunDir:  path.Join(cfg.RemoteDir, segment(target.Owner), segment(target.Repo), "runs", id),
 		Out:     os.Stdout,
 	}, nil
+}
+
+// runID names a run: when it started, then random hex, because several runs start in the same
+// second when every branch's agent starts at once. It sorts in start order.
+func runID() string {
+	b := make([]byte, 3)
+	_, _ = rand.Read(b)
+	return time.Now().UTC().Format("20060102-150405") + "-" + hex.EncodeToString(b)
+}
+
+// newSessionID is a random UUID, the form both harnesses take for a session id.
+func newSessionID() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
+	h := hex.EncodeToString(b)
+	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
 }
 
 func runPull(args []string) error { return runAgentCommand(args, pullTarget) }
@@ -1389,7 +1415,7 @@ func pullTarget(cfg Config, target Target) (*agentJob, error) {
 	start := !flagNoAgent && (pending > 0 || unseen > 0)
 	var run AgentRun
 	if start {
-		if run, err = agentRun(cfg, target, co, agentPrompt(target, remotePath, pending, unseen)); err != nil {
+		if run, err = agentRun(cfg, target, co, "review", agentPrompt(target, remotePath, pending, unseen)); err != nil {
 			return nil, err
 		}
 	}

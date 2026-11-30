@@ -59,7 +59,8 @@ turn, and skipping one that had work costs the review. The prompt tells the agen
 read-only, because there is no `## reply` slot to write into and nothing of its answer goes
 back to GitHub; what it did with them comes out in its final report instead.
 
-The agent runs under `flock -n` on `<remote_dir>/locks/<repo>.lock`, held for the whole run.
+The agent runs as a `systemd --user` unit on the box (`internal/sand/run.sh`, below), under
+`flock -n` on `<remote_dir>/locks/<repo>.lock`, held for the whole run.
 Two agents in one checkout is not a race to lose, it is a corrupted working tree: they edit the
 same files, commit over each other and answer the same thread twice. It is also easy to cause,
 since `pull` is one command per PR, two PRs share a repo, and an operator who thinks a run has
@@ -72,8 +73,35 @@ impossible: the second agent found the lock taken while working in a different t
 files are in their own `pr-<n>/`, and a branch is in one worktree, so the per-tree lock still
 covers the same drafts the shared one did. Every branch with no linked worktree resolves to the
 primary checkout, and they still share its one lock. `flock -n` is
-silent on failure, so the remote line uses exit codes (111 taken, 112 no checkout, 113 no flock,
-114 no harness) and `RunAgent` turns them into the message.
+silent on failure, so `run.sh` uses exit codes (111 taken, 112 no checkout, 113 no flock,
+114 no harness, 115 no systemd user manager) and `RunAgent` turns them into the message.
+
+**Runs are units, not ssh sessions.** The agent used to live inside the ssh command the Mac held
+open, so Ctrl-C, a closed Rex session or a dropped connection killed it mid-edit. That stopped
+mattering little once several agents run at once from one shortcut and the work takes an hour.
+`run.sh start` checks the checkout, flock, the harness and the lock, then hands the harness to
+`systemd-run --user` and returns. `run.sh follow` streams the run's log until the unit is gone.
+The script travels on stdin with every call, so the box has nothing installed and nothing to go
+stale, the same reason the skill comes from the Mac's binary.
+
+- **Each run has a directory**, `<remote_dir>/<owner>/<repo>/runs/<id>/`: `run.md` (kind,
+  command, session id, unit, checkout, start time and the prompt), `log` (everything the
+  harness printed) and `end.md` (outcome, exit code, time, systemd's own result). The Mac writes
+  `run.md` before the unit starts, so no run exists without its record. `ExecStopPost` writes
+  `end.md`, because the agent can end long after the ssh that started it is gone.
+- **The outcome is finished, failed, stopped or lost.** `systemctl stop` is told apart from a
+  crash by systemd's own variables (`EXIT_CODE=killed`, `EXIT_STATUS=TERM`, `SERVICE_RESULT=success`).
+  A unit gone with no end recorded is lost, which is a reboot. `follow` exits with the harness's
+  status, or 120, 121 and 122 for stopped, lost and killed.
+- **sand gives the harness its session id** (`--session-id`, both harnesses take one), so a run can
+  be resumed by what `run.md` says, whatever the harness printed. An `--agent` command has none.
+- **`follow` waits on the run's end, not the agent's exit.** A tail that stopped when the agent
+  exited could miss its last lines, which land just before.
+- **The unit's environment is the user manager's plus `PATH`.** The ssh command used to get
+  whatever zsh sourced from `~/.zshenv`. A variable a harness needs goes in
+  `~/.config/environment.d/*.conf` on the box.
+- **A unit needs a user manager that outlives the login**: `loginctl enable-linger` on the box.
+  Without one, `start` stops with that command.
 
 Pull and push acquire that same lock before reading the box's files and hold it through the
 upload. A dedicated SSH connection holds the lock until its stdin closes; a lost connection

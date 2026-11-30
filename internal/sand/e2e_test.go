@@ -92,6 +92,56 @@ case "$*" in
 esac
 `
 
+// fakeSystemdRun stands in for `systemd-run --user`: the command in the background, then
+// ExecStopPost with the variables systemd gives it. Only what run.sh asks of it.
+const fakeSystemdRun = `#!/bin/sh
+while [ $# -gt 0 ]; do
+  case $1 in
+    --unit=*) unit=${1#--unit=} ;;
+    --setenv=*) export "${1#--setenv=}" ;;
+    -p) shift
+      case $1 in
+        WorkingDirectory=*) wd=${1#WorkingDirectory=} ;;
+        StandardOutput=append:*) out=${1#StandardOutput=append:} ;;
+        ExecStopPost=*) post=${1#ExecStopPost=} ;;
+      esac ;;
+    --) shift; break ;;
+  esac
+  shift
+done
+u=$FAKE_SYSTEMD/$unit
+mkdir -p "$u"
+echo active > "$u/state"
+(
+  cd "$wd" || exit 1
+  "$@" >>"$out" 2>&1 &
+  echo $! > "$u/child"
+  wait $!; s=$?
+  if [ -e "$u/stopped" ]; then EXIT_CODE=killed EXIT_STATUS=TERM SERVICE_RESULT=success
+  elif [ $s -eq 0 ]; then EXIT_CODE=exited EXIT_STATUS=0 SERVICE_RESULT=success
+  else EXIT_CODE=exited EXIT_STATUS=$s SERVICE_RESULT=exit-code; fi
+  export EXIT_CODE EXIT_STATUS SERVICE_RESULT
+  eval "$post"
+  echo inactive > "$u/state"
+) </dev/null >/dev/null 2>&1 &
+echo $! > "$u/pid"
+`
+
+// fakeSystemctl answers the systemctl --user questions run.sh asks of the fake units above.
+const fakeSystemctl = `#!/bin/sh
+[ "$1" = --user ] && shift
+case $1 in
+  show-environment) exit 0 ;;
+  show)
+    u=$FAKE_SYSTEMD/$5
+    case $3 in
+      MainPID) if [ "$(cat "$u/state" 2>/dev/null)" = active ]; then cat "$u/pid"; else echo 0; fi ;;
+      ActiveState) cat "$u/state" 2>/dev/null || echo inactive ;;
+    esac ;;
+  stop) u=$FAKE_SYSTEMD/$2; touch "$u/stopped"; kill "$(cat "$u/child")" 2>/dev/null ;;
+esac
+`
+
 // pr42 names the PR every fixture here is, the way a user names one on the command line.
 var pr42 = []string{"42"}
 
@@ -158,6 +208,9 @@ func harness(t *testing.T) (remoteBase, ghLog string) {
 		return p
 	}
 	write("bin/gh", fakeGH, 0o755)
+	write("bin/systemd-run", fakeSystemdRun, 0o755)
+	write("bin/systemctl", fakeSystemctl, 0o755)
+	t.Setenv("FAKE_SYSTEMD", filepath.Join(dir, "systemd"))
 	// A test that forgets --agent must not reach the real harness on the machine running it.
 	for _, h := range harnessNames() {
 		write("bin/"+h, "#!/bin/sh\necho 'a test started the real "+h+"; give it --agent' >&2\nexit 99\n", 0o755)

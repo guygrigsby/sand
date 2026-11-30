@@ -111,7 +111,7 @@ branch without one shows what would be signed or opened and asks.
     sand issue create "brief"     # or have sand start an agent to draft it first
     sand pr create                # an agent per branch without a PR drafts one; opens nothing
     sand pr review                # turn the box agent's findings into a pending review
-    sand comments pull            # threads to the box, agent starts, output streams back
+    sand comments pull            # threads to the box, agent starts as a unit, its log streams back
     sand comments pull --no-agent # just write the files
     sand ci pull                  # the PR's failing checks and their logs, same trip
     sand up                       # sign, push, open PRs that have drafts, verify, post replies

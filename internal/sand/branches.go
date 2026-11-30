@@ -237,7 +237,7 @@ func runAgentCommand(args []string, prep prepare) error {
 		if err := ensureRemoteSkill(cfg, os.Stdout); err != nil {
 			return err
 		}
-		fmt.Printf("\nstarting the agent in %s:%s, Ctrl-C to stop it\n\n", cfg.Host, job.run.Dir)
+		fmt.Printf("\nstarting the agent in %s:%s\n\n", cfg.Host, job.run.Dir)
 		return errors.Join(RunAgent(job.run), job.report())
 	}
 	cfg, err := Resolve(flagHost, flagRemoteDir)
@@ -305,7 +305,7 @@ func runAgents(cfg Config, jobs []*agentJob) []error {
 			w.flush()
 		}()
 	}
-	fmt.Printf("%d agent(s) running, Ctrl-C stops them all\n\n", len(jobs))
+	fmt.Printf("%d agent(s) running; Ctrl-C stops watching, and they keep going on the box\n\n", len(jobs))
 	wg.Wait()
 	for i, job := range jobs {
 		fmt.Printf("\n== %s\n", job.label)

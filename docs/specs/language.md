@@ -7,7 +7,7 @@
 | Ticket | A Jira issue as sand received it: its key, summary and description. Sand never changes it. | Sand |
 | Ticket key | The Jira key, `PLAT-123`. Names the ticket's directory and its branch. | Sand |
 | Assignment | One ticket that one agent works, in one worktree on one branch, until it is withdrawn. | Sand |
-| Agent | The named worker on an assignment, `ada`. The name is how the operator and the orchestrator address it. | Sand |
+| Agent | The named worker on an assignment, a demon or monster (`baal`, `grendel`). The name is how the operator and the orchestrator address it. | Sand |
 | Run | One harness process the box supervises for an assignment: the first work, a review round, a CI round or a description. | Sand |
 | Run end | The fact that a run stopped, and how: finished, failed, stopped or lost. | Sand |
 | Harness | The agent CLI a run starts: `claude` or `pi`. | Sand |
@@ -64,5 +64,4 @@ Inside Sand, groupings, one language throughout:
 ## Still open
 
 - Does an agent outlive its assignment, with its own history, or is the name only the assignment's label?
-- Where do agent names come from: a fixed list, the operator, or generated?
 - How many runs may go at once on the box before the rest queue?

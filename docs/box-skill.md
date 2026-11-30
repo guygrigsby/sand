@@ -6,6 +6,10 @@ It is `go:embed`ed into the binary, which is why it lives in the package and not
 directory: the text travels with the tool, so it can never be a different version from the tool
 it describes.
 
+`internal/sand/run.sh` travels the same way for the same reason: it is embedded, and the Mac
+sends it on stdin with every agent run (`docs/review.md`), so the box never holds a copy that
+could be a different version from the binary starting the run.
+
 ## How it gets to the box
 
 Over ssh, out of the Mac's binary. The box runs no `sand`, so `sand new`, `sand comments pull`

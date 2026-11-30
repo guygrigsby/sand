@@ -1,8 +1,9 @@
 # Tickets domain model
 
-Every object here is stored as files on the box under
-`~/.sand/<owner>/<repo>/tickets/<ticket-key>/`. A later fact is its own file, and the file's
-absence is the state. The Mac, the orchestrator and a future UI all read the same files.
+Every object here is stored as files on the box: an assignment under
+`~/.sand/<owner>/<repo>/tickets/<ticket-key>/`, a run under `~/.sand/<owner>/<repo>/runs/<id>/`.
+A later fact is its own file, and the file's absence is the state. The Mac, the orchestrator and
+a future UI all read the same files.
 
 ## Contexts
 
@@ -37,7 +38,7 @@ Entity, aggregate root. One ticket that one agent works, in its own worktree on 
 | Field | Type | Meaning |
 |---|---|---|
 | `ticket` | `Ticket` | The ticket as received. Owned, immutable |
-| `agent` | string | The agent's name, lowercase letters only. Addresses the assignment for the operator and the orchestrator |
+| `agent` | string | The agent's name, a demon or monster from a fixed list, lowercase letters only (`baal`, `grendel`). Addresses the assignment for the operator and the orchestrator |
 | `branch` | string | `<branch_prefix>/<ticket-key>-<summary-slug>`, fixed at creation. Stored because the summary can change in Jira |
 | `worktree` | string | Absolute path of the assignment's linked worktree on the box |
 | `base` | string | The base ref the branch started from, `origin/main` |
@@ -58,7 +59,8 @@ withdrawal (see States).
 
 ### Invariants
 
-- At most one run without a run end. Two harness processes in one worktree corrupt it.
+- At most one run without a run end. Two harness processes in one worktree corrupt it. The
+  worktree's agent lock enforces it: the unit holds the lock for its whole life.
 - `Start` and `Resume` are refused while a run has no run end, and after a withdrawal.
 - `Publish` is refused unless the last run ended `finished`, a PR description exists, and the
   branch has commits over `baseCommit`.
@@ -94,7 +96,7 @@ with a publication is published and idle, and review and CI runs go on after it.
 | With | Kind | Cardinality |
 |---|---|---|
 | `Ticket` | has-a (owned) | 1 to 1 |
-| `Run` | has-a (owned) | 1 to 0..n |
+| `Run` | referenced by | 1 to 0..n |
 | `PRDescription` | has-a (owned) | 1 to 0..1 |
 | `Publication` | has-a (owned) | 1 to 0..1 |
 | `Withdrawal` | has-a (owned) | 1 to 0..1 |
@@ -127,30 +129,33 @@ Enumeration.
 
 ## Run
 
-Entity, owned by `Assignment`. One harness process the box supervises.
+Entity, aggregate root. One harness process the box supervises as a `systemd --user` unit. A run
+need not belong to an assignment: review, CI, description and issue runs start on any branch.
+Built (`internal/sand/run.sh`, `RunAgent`).
 
 ### Fields
 
-`runs/<n>/run.md` holds these as front matter, and the prompt as its body.
+`runs/<id>/run.md` holds these as front matter, and the prompt as its body.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `n` | int | 1, 2, 3 in start order. Identity within the assignment |
+| `id` | string | `<yyyymmdd-hhmmss>-<6 hex>`, start time in UTC then random. Sorts in start order |
 | `kind` | `RunKind` | What it was started for |
-| `harness` | string | A name from the harness table |
-| `model` | string | The model the harness was given. Empty means the harness default, as in config |
-| `session` | string | The session id sand gave the harness. A resumed run carries the session it continues |
-| `unit` | string | The systemd unit, `sand-<repo>-<ticket-key>-<n>` |
-| `prompt` | string | The prompt, verbatim |
+| `command` | string | The harness argv without the prompt, as started: harness, flags, model, session flag |
+| `session` | string | The session id sand gave the harness. Empty means the run came from an `--agent` command, which sand cannot resume |
+| `unit` | string | The systemd unit, `sand-<repo>-<id>` |
+| `checkout` | string | The box checkout the run works in |
+| `ticket` | string | The assignment's ticket key. Not yet written: phase 2 adds it, and a run with none belongs to no assignment |
 | `startedAt` | Timestamp | |
+| `prompt` | string | The prompt, verbatim, as the body |
 
-The harness output goes to `runs/<n>/log`, append only.
+The harness output goes to `runs/<id>/log`, append only.
 
 ### Relationships
 
 | With | Kind | Cardinality |
 |---|---|---|
-| `Assignment` | owned by | 0..n to 1 |
+| `Assignment` | references (by ticket key) | 0..n to 0..1 |
 | `RunEnd` | has-a (owned) | 1 to 0..1 |
 
 ## RunKind
@@ -163,11 +168,14 @@ Enumeration.
 | `review` | Work the review threads `sand comments pull` put on the box |
 | `ci` | Fix the failing checks `sand ci pull` put on the box |
 | `description` | Only write the PR description |
+| `issue` | Only draft a GitHub issue (`sand issue create <brief>`) |
 | `resume` | Continue the last run's session with a new prompt |
 
 ## RunEnd
 
-Value object, owned by `Run`, stored as `runs/<n>/end.md`. Exists exactly when the run stopped.
+Value object, owned by `Run`, stored as `runs/<id>/end.md`. Exists exactly when the run stopped.
+The unit's `ExecStopPost` writes it, or `run.sh follow` writes `lost` when the unit is gone
+without one.
 
 ### Fields
 
@@ -299,7 +307,7 @@ classDiagram
         Timestamp withdrawnAt
     }
     Assignment *-- Ticket
-    Assignment *-- "0..n" Run
+    Run --> "0..1" Assignment : ticket
     Run *-- "0..1" RunEnd
     Assignment *-- "0..1" PRDescription
     Assignment *-- "0..1" Publication
@@ -310,7 +318,6 @@ classDiagram
 
 - Does an agent outlive its assignment? The model keeps the name on the assignment. An agent with
   its own history would be a second aggregate.
-- Where do agent names come from?
 - What does withdrawal do to the worktree and the branch: remove both, keep both, or ask?
 - What ends an assignment after its PR merges: a withdrawal, or a new fact of its own?
 - The concurrency cap on the box, and whether a queued assignment starts when a run ends.
