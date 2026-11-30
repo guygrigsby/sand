@@ -327,6 +327,17 @@ never sees half a file. The Mac consumes it with `sand new`, through the phase 3
 It sits outside `tickets/` because that directory holds only assignments, one per key. Not built
 yet on the Mac side.
 
+An inbox CSV proves nothing about who wrote it. Agents run on the box as the same user and can
+write `inbox/` directly, so a prompt-injected agent could queue tickets that become prompts for new
+agents. The Mac's consumer therefore assigns nothing on its own:
+- It shows the operator every ticket in each inbox CSV and starts no agent until they confirm.
+  This is the same rule `up` already applies to a box branch with no PR.
+- It reads only real `<owner>/<repo>` directories and skips a symlinked repo or inbox, so one CSV
+  cannot start agents in two repos.
+
+A CSV the operator declines moves to `inbox/rejected/`, with `declined by the operator` as its
+`.error`.
+
 ## Open, not assumed
 
 - Does an agent outlive its assignment? The model keeps the name on the assignment. An agent with
