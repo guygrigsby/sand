@@ -18,7 +18,7 @@ type Config struct {
 	RemoteDir    string `yaml:"remote_dir"`    // base dir on the sandbox, ~ allowed
 	Harness      string `yaml:"harness"`       // agent CLI pull starts on the box: see harnesses
 	Model        string `yaml:"model"`         // model to pass it; empty means the harness's own default
-	BranchPrefix string `yaml:"branch_prefix"` // what `sand new` puts before <issue>-<title>
+	BranchPrefix string `yaml:"branch_prefix"` // what `sand new` puts before <key>-<summary>
 }
 
 const (
@@ -155,8 +155,8 @@ var configDoc = map[string]string{
 		"# `pull --no-agent` starts nothing; `pull --agent '<cmd>'` runs something else once.",
 	"model": "model to run it with, in that harness's own spelling. Empty means the\n" +
 		"# harness's default.",
-	"branch_prefix": "what `sand new` puts before <issue>-<title>, and what `sand up` reads\n" +
-		"# the issue number back out of. Required; there is no default.",
+	"branch_prefix": "what `sand new` puts before <key>-<summary>, and what `sand up` reads\n" +
+		"# the ticket key back out of. Required; there is no default.",
 }
 
 // configField is one settable key: its name in the file and the field behind it.

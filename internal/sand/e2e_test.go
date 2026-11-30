@@ -274,48 +274,14 @@ func TestNewRequiresABranchPrefix(t *testing.T) {
 	_, ghLog := harness(t)
 	t.Setenv("SAND_BRANCH_PREFIX", "")
 
-	err := runNew([]string{"42"})
+	err := runNew(nil, strings.NewReader("PLAT-1\nA thing\n"))
 	if err == nil || !strings.Contains(err.Error(), "branch_prefix") {
 		t.Fatalf("want a branch_prefix error, got %v", err)
 	}
-	if b, readErr := os.ReadFile(ghLog); readErr == nil && strings.Contains(string(b), "issue view") {
-		t.Errorf("asked GitHub for an issue before the config was usable:\n%s", b)
+	if b, readErr := os.ReadFile(ghLog); readErr == nil && strings.Contains(string(b), "repo view") {
+		t.Errorf("asked GitHub before the config was usable:\n%s", b)
 	} else if readErr != nil && !os.IsNotExist(readErr) {
 		t.Fatal(readErr)
-	}
-}
-
-func TestNewCreatesIssueWorkspaceAndBranch(t *testing.T) {
-	dir, remote := signRepo(t)
-	mustRun(t, dir, "git", "switch", "--quiet", "main")
-	remoteBase, _ := harness(t)
-	boxRepo := filepath.Join(os.Getenv("HOME"), "projects", "r")
-	if err := os.MkdirAll(filepath.Dir(boxRepo), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	mustRun(t, filepath.Dir(boxRepo), "git", "clone", "--quiet", remote, boxRepo)
-	flagBase = "main"
-	t.Cleanup(func() { flagBase = "" })
-	// The prefix is whoever is running this, not whoever wrote it. It was `guy/`, compiled in,
-	// so every coworker's `sand new` opened a branch in someone else's name.
-	t.Setenv("SAND_BRANCH_PREFIX", "kim")
-
-	if err := runNew([]string{"42"}); err != nil {
-		t.Fatalf("new: %v", err)
-	}
-
-	branch := "kim/42-fix-the-thing-safely"
-	if got := mustRun(t, dir, "git", "branch", "--show-current"); got != branch {
-		t.Errorf("Mac branch %q, want %q", got, branch)
-	}
-	if got := mustRun(t, boxRepo, "git", "branch", "--show-current"); got != branch {
-		t.Errorf("box branch %q, want %q", got, branch)
-	}
-	issueDir := filepath.Join(remoteBase, "o", "r", "issue-42")
-	for _, want := range []string{"# Fix the thing, safely!", "https://github.com/o/r/issues/42", "The fd leaks."} {
-		if got := read(t, filepath.Join(issueDir, "issue.md")); !strings.Contains(got, want) {
-			t.Errorf("issue.md missing %q:\n%s", want, got)
-		}
 	}
 }
 

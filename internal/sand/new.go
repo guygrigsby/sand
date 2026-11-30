@@ -1,6 +1,7 @@
 package sand
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"os/exec"
@@ -18,25 +19,24 @@ func (t Target) issuePath(base string) string {
 }
 
 func (t Target) prDraftPath(base string) string {
+	if t.Ticket != "" {
+		return t.ticketPath(base, t.Ticket)
+	}
 	if t.Number > 0 {
 		return t.issuePath(base)
 	}
 	return path.Join(base, segment(t.Owner), segment(t.Repo), "pr-draft", branchPath(t.Branch))
 }
 
-// issueBranch is the one branch name sand both writes and reads: `new` creates it, and `up`
-// takes the issue number back out of it when there is no PR yet. The prefix is config
-// (branch_prefix, defaulting to $USER) rather than the `guy/` it was compiled with, because a
-// compiled-in one names a coworker's branch after somebody else, and then their own `sand up`
-// cannot find the issue in a branch they named themselves.
-func issueBranch(prefix string, number int, title string) string {
-	slug := strings.Trim(branchWord.ReplaceAllString(strings.ToLower(title), "-"), "-")
-	if slug == "" {
-		slug = "issue"
-	}
-	return fmt.Sprintf("%s%d-%s", branchPrefix(prefix), number, slug)
+// branchSlug is a title as the tail of a branch name: lowercase words joined by dashes, or
+// fallback when nothing is left.
+func branchSlug(title, fallback string) string {
+	return cmp.Or(strings.Trim(branchWord.ReplaceAllString(strings.ToLower(title), "-"), "-"), fallback)
 }
 
+// issueNumberFromBranch takes the issue number out of `<prefix>/<n>-<title>`, a branch made by
+// hand for a GitHub issue. The prefix is config rather than the `guy/` it was compiled with,
+// because a compiled-in one names a coworker's branch after somebody else.
 func issueNumberFromBranch(prefix, branch string) (int, bool) {
 	rest, ok := strings.CutPrefix(branch, branchPrefix(prefix))
 	if !ok {
@@ -67,83 +67,16 @@ func requireBranchPrefix(cfg Config) error {
 	return nil
 }
 
-func runNew(args []string) error {
-	number, err := strconv.Atoi(args[0])
-	if err != nil || number < 1 {
-		return fmt.Errorf("issue must be a positive number, got %q", args[0])
-	}
-	cfg, err := Resolve(flagHost, flagRemoteDir)
-	if err != nil {
-		return err
-	}
-	if err := requireBranchPrefix(cfg); err != nil {
-		return err
-	}
-	issue, err := fetchIssue(number)
-	if err != nil {
-		return err
-	}
-	branch := issueBranch(cfg.BranchPrefix, number, issue.Title)
-	target := Target{Owner: issue.Owner, Repo: issue.Repo, Number: number}
-	remotePath := target.issuePath(cfg.RemoteDir)
-
-	if flagDryRun {
-		fmt.Printf("dry run: would create %s on this Mac and in %s:~/projects/%s\n", branch, cfg.Host, issue.Repo)
-		fmt.Printf("dry run: would write %s:%s/issue.md\n", cfg.Host, remotePath)
-		return nil
-	}
-
-	g := gitCmd{out: os.Stdout}
-	if dirty, _ := g.capture("status", "--porcelain"); dirty != "" {
-		return fmt.Errorf("Mac checkout has uncommitted changes")
-	}
-	if err := g.run("fetch", flagRemote); err != nil {
-		return err
-	}
-	if g.refExists("refs/heads/" + branch) {
-		return fmt.Errorf("branch %s already exists on the Mac", branch)
-	}
-
-	dir, err := os.MkdirTemp("", "sand-new-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(dir)
-	body := fmt.Sprintf("# %s\n\n%s\n\n%s\n", issue.Title, issue.URL, strings.TrimSpace(issue.Body))
-	if err := os.WriteFile(filepath.Join(dir, "issue.md"), []byte(body), 0o644); err != nil {
-		return err
-	}
-	if err := sendDir(cfg.Host, dir, remotePath); err != nil {
-		return err
-	}
-
-	repoDir := checkoutDir(Target{Repo: issue.Repo})
-	remote := fmt.Sprintf("cd %s && test -z \"$(git status --porcelain)\" && git fetch %s && ! git show-ref --verify --quiet %s && git switch -c %s %s",
-		remoteQuote(repoDir), shellQuote(flagRemote), shellQuote("refs/heads/"+branch),
-		shellQuote(branch), shellQuote(flagRemote+"/"+flagBase))
-	cmd := exec.Command(sshBin(), cfg.Host, remote)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("creating %s in %s:%s: %w (%s)", branch, cfg.Host, repoDir, err, strings.TrimSpace(string(out)))
-	}
-	if err := g.run("switch", "-c", branch, flagRemote+"/"+flagBase); err != nil {
-		return err
-	}
-	// Nobody starts an agent for an issue: a person ssh's in and asks one. So this is the
-	// command that has to leave the skill current there, or that agent reads issue.md with no
-	// idea what the ring is, and pushes.
-	if err := ensureRemoteSkill(cfg, os.Stdout); err != nil {
-		return err
-	}
-	fmt.Printf("%s #%d → %s:%s\nbranch: %s\n", issue.Slug(), issue.Number, cfg.Host, remotePath, branch)
-	return nil
-}
-
 // draftTarget is the PR a branch with none would open. A branch named for an issue takes its
 // number, which is where its draft lives and what its title falls back to. Without a prefix
 // configured no branch is an issue's, which costs a branch named for one only that fallback.
 func draftTarget(cfg Config, b boxBranch) (Target, error) {
 	t := b.target
 	if cfg.BranchPrefix == "" {
+		return t, nil
+	}
+	if key, ok := ticketFromBranch(cfg.BranchPrefix, t.Branch); ok {
+		t.Ticket = key
 		return t, nil
 	}
 	number, ok := issueNumberFromBranch(cfg.BranchPrefix, t.Branch)
@@ -211,8 +144,13 @@ func createPullRequest(target Target, description []byte) (Target, error) {
 	if err := f.Close(); err != nil {
 		return Target{}, err
 	}
-	url, err := gh("pr", "create", "--repo", target.Slug(), "--head", target.Branch, "--base", flagBase,
-		"--title", target.Title, "--body-file", body)
+	args := []string{"pr", "create", "--repo", target.Slug(), "--head", target.Branch, "--base", flagBase,
+		"--title", target.Title, "--body-file", body}
+	// An assignment's PR asks nobody for review until the operator has read it.
+	if target.Ticket != "" {
+		args = append(args, "--draft")
+	}
+	url, err := gh(args...)
 	if err != nil {
 		return Target{}, err
 	}

@@ -144,20 +144,36 @@ consumes it. With a brief it only previews the agent and publication steps.
 
 The box still gets no GitHub credential. Its agent only writes the draft file; authenticated
 publication stays on the Mac with every other GitHub write. Creating the issue does not start
-work on it or create branches. `sand new <number>` remains that separate, explicit move.
+work on it or create branches. `sand new` is the move that starts work, from Jira tickets.
 
-## Starting an issue: `sand new <issue-number>`
+## Starting tickets: `sand new [tickets.csv]`
 
-`new` asks `gh` for the issue, derives `<branch_prefix>/<number>-<lowercase-title>`, fetches the configured
-base and creates that branch in both the Mac checkout and `~/projects/<repo>` on the box. Both
-checkouts must be clean and the branch must not exist. It writes the issue title, URL and body to
-`<remote_dir>/<owner>/<repo>/issue-<n>/issue.md`; that directory is the durable handoff for
-brainstorming and later holds `pr-description.md`.
+`new` reads Jira tickets from a CSV export, or one ticket at the prompt: the key, the summary,
+then the description until Ctrl-D. For each ticket it adds a worktree on the box at
+`~/projects/<repo>-worktrees/<key>` on the branch `<branch_prefix>/<key>-<summary>`, from a fresh
+fetch of the base. It writes `<remote_dir>/<owner>/<repo>/tickets/<key>/ticket.md`, the ticket
+plus its assignment, and names an agent after a demon or a monster, the first name free. Then
+every work agent starts at once, each a unit in its own worktree (`docs/review.md`). An agent
+that finishes writes `pr-title.txt` and `pr-description.md` beside `ticket.md`, and `sand up`
+opens each as a draft PR. The model and its decisions: `docs/specs/tickets.md`, `docs/adr/0001`.
 
-The Mac branch exists so `sand up` has an unambiguous current issue before signing imports the
-box commits. Creating a ref is bookkeeping, not source editing.
+- **The CSV is read by header name**, `Issue key`, `Summary` and `Description`, so column order
+  and every other column stay Jira's business. Jira repeats some headers; the first wins. One bad
+  row fails the whole file and names the row: a batch half imported is harder to reason about
+  than fixing one line and running it again.
+- **A key already assigned is skipped**, and so is its agent's name. A ticket is assigned while
+  `tickets/<key>/ticket.md` exists without a `withdrawn.md` beside it. Running the same CSV twice
+  starts nothing twice.
+- **The worktree path is absolute** (`$HOME/projects/...`), because git records the path as it
+  was given and a linked worktree's agent lock is named from that record. A `~` form would name
+  one tree's lock two ways.
+- **Nothing happens on the Mac.** `new` used to create the branch on the Mac too, and switch the
+  box's primary checkout, which allowed one issue at a time and failed on any uncommitted file.
+  Every command now finds branches from the box, so the Mac needs none of it.
+- **It replaced `sand new <issue-number>`**, the GitHub-issue form. A branch made by hand as
+  `<prefix>/<n>-<title>` still opens from `issue-<n>/`.
 
-- **The prefix is config, and it is required.** It was `guy/`, written into both `issueBranch` and `issueNumberFromBranch`, which is the one thing in here that could not work for a second person: their `sand new` named a branch after somebody else, and then their `sand up` could not find the issue number in a branch they had named themselves. Defaulting it to `$USER` made the same break quieter: one Mac branched as `guygrigsby/...` while the branches were actually `guy/...`, and `up` could not read its own handoff. So `init` asks, `new` refuses an unset prefix, `up` treats no branch as an issue's without one, and one implementation reads and writes it (`branchPrefix`), so the name `new` creates is by construction the name `up` parses.
+- **The prefix is config, and it is required.** It was `guy/`, written into both the branch `new` made and `issueNumberFromBranch`, which is the one thing in here that could not work for a second person: their `sand new` named a branch after somebody else, and then their `sand up` could not find the issue number in a branch they had named themselves. Defaulting it to `$USER` made the same break quieter: one Mac branched as `guygrigsby/...` while the branches were actually `guy/...`, and `up` could not read its own handoff. So `init` asks, `new` refuses an unset prefix, `up` treats no branch as an issue's without one, and one implementation reads and writes it (`branchPrefix`), so the name `new` creates is by construction the name `up` parses.
 
 ## Creating a PR: `sand pr create`
 

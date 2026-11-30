@@ -1,0 +1,160 @@
+package sand
+
+import (
+	"bufio"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// Jira's export: columns in its own order, headers repeated, a BOM, multi-line descriptions.
+func TestParseTicketsCSVReadsJirasExport(t *testing.T) {
+	in := "\ufeffSummary,Issue key,Issue id,Labels,Labels,Description\n" +
+		"Fix the fd leak,PLAT-1,10001,a,b,\"It leaks.\n\nOn every return path.\"\n" +
+		"Second thing,PLAT-2,10002,,,\n"
+	got, err := ParseTicketsCSV(strings.NewReader(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Key != "PLAT-1" || got[0].Summary != "Fix the fd leak" ||
+		got[0].Description != "It leaks.\n\nOn every return path." || got[1].Description != "" || got[0].Source != "csv" {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestParseTicketsCSVNamesTheBadRow(t *testing.T) {
+	for in, want := range map[string]string{
+		"Summary,Description\nx,y\n":                  `no "issue key" column`,
+		"Issue key,Summary\nPLAT-1,ok\nnot a key,x\n": "CSV row 3",
+		"Issue key,Summary\nPLAT-1,ok\nPLAT-2,\n":     "PLAT-2 needs a one-line summary",
+		"Issue key,Summary\nPLAT-1,\"two\nlines\"\n":  "one-line summary",
+	} {
+		if _, err := ParseTicketsCSV(strings.NewReader(in)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: want %q, got %v", in, want, err)
+		}
+	}
+}
+
+func TestPromptTicketReadsTheDescriptionToTheEnd(t *testing.T) {
+	in := bufio.NewReader(strings.NewReader("plat-7\nDo the thing\nFirst paragraph.\n\nSecond.\n"))
+	got, err := promptTicket(in, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Key != "PLAT-7" || got.Summary != "Do the thing" || got.Description != "First paragraph.\n\nSecond." || got.Source != "paste" {
+		t.Errorf("%+v", got)
+	}
+}
+
+// One CSV becomes one worktree, branch, ticket.md and named agent per ticket, every agent
+// running at once, and a key already assigned is left to the agent that has it.
+func TestNewAssignsEveryTicketAndStartsTheirAgentsAtOnce(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, _ := harness(t)
+	box, _, _ := boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	home := os.Getenv("HOME")
+	live := filepath.Join(base, "o", "r", "tickets", "PLAT-9")
+	if err := os.MkdirAll(live, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(live, "ticket.md"), []byte("---\nkey: PLAT-9\nagent: baal\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	csvFile := filepath.Join(t.TempDir(), "tickets.csv")
+	if err := os.WriteFile(csvFile, []byte("Issue key,Summary,Description\nPLAT-1,Fix the leak,It leaks.\nPLAT-2,Add a flag,Needs --x.\nPLAT-9,Taken,Already going.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	barrier, cwds := t.TempDir(), filepath.Join(t.TempDir(), "cwds")
+	t.Setenv("BARRIER", barrier)
+	t.Setenv("CWDS", cwds)
+	agent := filepath.Join(t.TempDir(), "agent")
+	if err := os.WriteFile(agent, []byte(`#!/bin/sh
+touch "$BARRIER/$$"
+i=0
+while [ "$(ls "$BARRIER" | wc -l)" -lt 2 ]; do
+  sleep 0.1; i=$((i+1)); [ $i -gt 100 ] && { echo alone; exit 3; }
+done
+pwd >> "$CWDS"
+d=$(printf '%s\n' "$@" | sed -n 's|.* to \(.*\)/pr-title.txt.*|\1|p')
+echo "Title from $(git branch --show-current)" > "$d/pr-title.txt"
+echo "Jira: body" > "$d/pr-description.md"
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newCmd() // registering the flags sets --agent, so the fake goes in after
+	flagAgent = agent
+	out := captureStdout(t)
+	if err := runNew([]string{csvFile}, strings.NewReader("")); err != nil {
+		t.Fatalf("new: %v\n%s", err, out())
+	}
+	_ = cmd
+	printed := out()
+
+	wt := func(key string) string { return filepath.Join(home, "projects", "r-worktrees", key) }
+	got := strings.Split(strings.TrimSpace(read(t, cwds)), "\n")
+	if len(got) != 2 || !contains(got, wt("PLAT-1")) || !contains(got, wt("PLAT-2")) {
+		t.Errorf("agents ran in %v", got)
+	}
+	for key, want := range map[string][]string{
+		"PLAT-1": {"agent: grendel", "branch: kim/PLAT-1-fix-the-leak", "worktree: " + wt("PLAT-1"), "It leaks."},
+		"PLAT-2": {"agent: belial", "branch: kim/PLAT-2-add-a-flag", "Needs --x."},
+	} {
+		rec := read(t, filepath.Join(base, "o", "r", "tickets", key, "ticket.md"))
+		for _, w := range want {
+			if !strings.Contains(rec, w) {
+				t.Errorf("%s ticket.md missing %q:\n%s", key, w, rec)
+			}
+		}
+	}
+	if got := mustRun(t, wt("PLAT-1"), "git", "branch", "--show-current"); got != "kim/PLAT-1-fix-the-leak" {
+		t.Errorf("PLAT-1 worktree on %q", got)
+	}
+	if mustRun(t, box, "git", "branch", "--show-current") != "feature" {
+		t.Error("new moved the box's primary checkout")
+	}
+	for _, w := range []string{"nothing  PLAT-9: already assigned to baal", "ok       grendel PLAT-1", "ok       belial PLAT-2", "[grendel PLAT-1]"} {
+		if !strings.Contains(printed, w) {
+			t.Errorf("output missing %q:\n%s", w, printed)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(base, "o", "r", "tickets", "PLAT-9", "pr-title.txt")); err == nil {
+		t.Error("worked a ticket that was already assigned")
+	}
+}
+
+// An assignment's PR opens from its ticket's directory, as a draft.
+func TestUpOpensATicketAsADraftPR(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, ghLog := harness(t)
+	box, _, _ := boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	branch := "kim/PLAT-1-fix-the-leak"
+	wt := filepath.Join(t.TempDir(), "PLAT-1")
+	mustRun(t, box, "git", "worktree", "add", "-b", branch, wt)
+	commit(t, wt, "leak.txt", "fixed\n", "leak: close the fd")
+	mustRun(t, dir, "git", "config", "url."+wt+".insteadOf", "box:"+wt)
+	tdir := filepath.Join(base, "o", "r", "tickets", "PLAT-1")
+	if err := os.MkdirAll(tdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"pr-title.txt": "Close the leaked fd\n", "pr-description.md": "Jira: PLAT-1\n\nCloses it.\n"} {
+		if err := os.WriteFile(filepath.Join(tdir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := upCmd()
+	cmd.SetIn(strings.NewReader("y\n"))
+	flagYes = true
+	t.Cleanup(func() { flagYes = false })
+	out := captureStdout(t)
+	if err := runUp(cmd, nil); err != nil {
+		t.Fatalf("up: %v\n%s", err, out())
+	}
+	log := read(t, ghLog)
+	if !strings.Contains(log, "--head\n"+branch+"\n") || !strings.Contains(log, "Close the leaked fd") || !strings.Contains(log, "\n--draft\n") {
+		t.Errorf("did not open the ticket as a draft PR:\n%s", log)
+	}
+}

@@ -82,12 +82,24 @@ creating the issue through authenticated `gh`; this box still gets no GitHub cre
 As a convenience, `sand issue create <brief>` may start you only to do this drafting job. Follow
 the same file contract and restrictions from its prompt.
 
-`sand new <issue-number>` puts the issue at `~/.sand/<owner>/<repo>/issue-<n>/issue.md` and
-checks out `<prefix>/<n>-<title>` in this repo, the prefix being whoever runs sand on the Mac
-(their configured `branch_prefix`; sand requires one). Read `issue.md` before brainstorming or
-changing code. Before handing work back, write a concise PR body to `pr-description.md` beside it. Lead
-with what changed, include any risk that remains and end with `Fixes: #<n>`. Do not include a
-test plan. `sand up` on the Mac opens no PR for a branch without this file.
+## Tickets
+
+`sand new` on the Mac gives Jira tickets to named agents, a demon or a monster each. Every ticket
+gets its own worktree at `~/projects/<repo>-worktrees/<key>` on the branch
+`<prefix>/<key>-<summary>`, and `~/.sand/<owner>/<repo>/tickets/<key>/ticket.md`: front matter
+naming the key, summary, agent, branch, worktree and base, then the ticket's description as
+written in Jira. If you are started on one, your prompt names you and the ticket. Read
+`ticket.md` first, work only in that worktree on that branch, and commit as you go. Other agents
+are working other tickets in other worktrees at the same time; leave them alone. When the ticket
+is done, write one line to `pr-title.txt` and the PR body to `pr-description.md` beside
+`ticket.md`, the body starting with `Jira: <key>`. `sand up` opens it as a draft PR. If the
+ticket cannot be done as written, write no PR description and say why.
+
+A branch made by hand as `<prefix>/<n>-<title>` for a GitHub issue keeps its files in
+`~/.sand/<owner>/<repo>/issue-<n>/`. Before handing that work back, write a concise PR body to
+`pr-description.md` there. Lead with what changed, include any risk that remains and end with
+`Fixes: #<n>`. Do not include a test plan. `sand up` on the Mac opens no PR for a branch without
+this file.
 
 `sand pr create` on the Mac may start you only to draft that PR, one agent per branch without a PR, all at once. Its prompt names the optional issue path and required output files: `issue-<n>/` for a branch named for an issue, else `pr-draft/<branch>/`. Nothing is opened until the user has read the draft and runs `sand up`. Load the voice skill's `pr-description` register, including `~/.claude/voice/rules.md`, `~/.claude/voice/voice.md` and matching corpus samples. Inspect the complete branch diff and commit history plus the issue when one is linked. Write one line to `pr-title.txt` and proper GitHub Markdown to `pr-description.md`, preserving useful code fences. Do not edit code or commit during that run.
 

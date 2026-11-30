@@ -27,6 +27,10 @@ type Target struct {
 	Branch  string
 	HeadSHA string
 	Author  string
+
+	// Ticket is the Jira key of the assignment a branch with no PR yet belongs to. Its PR
+	// description is in the ticket's directory, and it opens as a draft.
+	Ticket string
 }
 
 func (t Target) Slug() string { return t.Owner + "/" + t.Repo }

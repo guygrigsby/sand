@@ -88,16 +88,18 @@ consumes the draft after success. A missing or malformed draft stops without pub
 previews the agent and repository without starting anything. Creating an issue does not create a
 work branch.
 
-Start an issue from the Mac:
+Give Jira tickets to agents from the Mac:
 
-    sand new 1532                 # fetch issue, create its box data dir and switch both checkouts
+    sand new tickets.csv          # every ticket in a Jira CSV export, each to its own agent
+    sand new                      # one ticket, typed or pasted at the prompt
 
-This writes `issue.md` under `<remote_dir>/<owner>/<repo>/issue-1532/` and creates
-`<you>/1532-<issue-title>` from `origin/main` on the Mac and box, and leaves the current skill
-on the box for whichever agent you ask about the issue there. The box agent writes
-`pr-description.md` beside the issue before handoff.
+Each ticket gets a worktree on the box at `~/projects/<repo>-worktrees/<key>`, a branch
+`<you>/<key>-<summary>`, a `tickets/<key>/ticket.md` and an agent named after a demon or a
+monster. Every agent starts at once and keeps going if you close the session. When one finishes
+it writes a PR description, and `sand up` opens it as a draft PR. A key already assigned is
+skipped. The CSV needs `Issue key` and `Summary` columns, and reads `Description` when there is one.
 
-The `<you>` is `branch_prefix`, which is required and asked for by `sand init` and `sand config init`. It is the name `sand up` reads the issue number back out of when there is no PR yet, so a branch made by hand wants the same shape: `sand config set branch_prefix <yours>`.
+The `<you>` is `branch_prefix`, which is required and asked for by `sand init` and `sand config init`. It is how `sand up` finds the ticket for a branch with no PR yet.
 
 Everything else, with no PR named, works on every branch checked out on the box, in its main
 checkout and its worktrees, which is what makes the commands safe to bind to a key. Your Mac's
@@ -221,7 +223,7 @@ which beats the defaults.
 | `remote_dir` | `~/.sand` | base dir on the box for the thread files |
 | `harness` | `claude` | agent CLI `pull` starts on the box: `claude` or `pi` |
 | `model` | the harness's own | model to pass it, in that harness's spelling |
-| `branch_prefix` | none, required | what `sand new` puts before `<issue>-<title>` |
+| `branch_prefix` | none, required | what `sand new` puts before `<key>-<summary>` |
 
 `host` and `branch_prefix` have no defaults: one names one specific machine on your own network, and the other names your branches. If ssh refuses your Mac's local username, put the login user in the Mac's `~/.ssh/config` or in the host itself: `sand config set host ubuntu@<box>`.
 

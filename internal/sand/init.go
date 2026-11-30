@@ -107,7 +107,7 @@ func Init(o InitOpts) error {
 	io.WriteString(o.Out, g.buf.String())
 
 	if len(g.items) == 0 {
-		fmt.Fprintf(o.Out, "\nReady. `sand new <issue>` starts one, `sand status` says where it is.\n")
+		fmt.Fprintf(o.Out, "\nReady. `sand new <tickets.csv>` starts work, `sand status` says where it is.\n")
 		return nil
 	}
 	fmt.Fprintf(o.Out, "\n%d thing(s) left, none of them this command's to do:\n", len(g.items))

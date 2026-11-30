@@ -79,7 +79,9 @@ Phasing:
 - First, runs become units, with run ends, behind the existing pull commands. Built: runs live
   under `runs/<id>/` rather than inside a ticket's directory, because review and CI runs exist
   without an assignment. A run names its ticket instead.
-- Then tickets and assignments through `sand new`.
+- Then tickets and assignments through `sand new`. Built: names come from a fixed list of demons
+  and monsters, the first free one; there is no concurrency cap yet, so every ticket's agent
+  starts at once.
 - Then the Mac sensor and draft publication.
 - Then the orchestrator skill.
 

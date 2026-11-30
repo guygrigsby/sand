@@ -276,6 +276,11 @@ func runAgentsFor(cfg Config, branches []boxBranch, prep func(Config, boxBranch)
 			jobs = append(jobs, job)
 		}
 	}
+	return startAgents(cfg, &o, jobs)
+}
+
+// startAgents runs every readied job at once, adds each outcome, and prints the summary.
+func startAgents(cfg Config, o *outcomes, jobs []*agentJob) error {
 	if len(jobs) > 0 {
 		if err := ensureRemoteSkill(cfg, os.Stdout); err != nil {
 			return err

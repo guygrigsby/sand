@@ -164,7 +164,7 @@ in its local worktree or a temporary checkout, so the Mac checkout keeps its bra
   with `onBox` and `alignBox`). A box that does not answer is the network or the alias, and the
   error says which host it used and the `ssh <host> true` that fails the same way. A box that
   answers without the branch is the branch, and the error points at `sand status` and
-  `sand new <issue>`. A fetch that fails while the box has the branch is neither, and says so
+  `sand new`. A fetch that fails while the box has the branch is neither, and says so
   rather than guessing.
 - **A branch argument is checked before the fetch sees it.** `sand sign push`, a slip for
   `--push`, once reached that binary as a branch name and it read the word as its own push

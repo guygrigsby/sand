@@ -452,7 +452,7 @@ func importFailed(g gitCmd, o SignOpts, branch string, fetchErr error) error {
 			"this run used; `ssh %s true` is the shortest thing that fails the same way", o.Box, branch, err, o.Box)
 	case head == "":
 		return fmt.Errorf("%s has no branch %s, and the box is where a branch is written, so there is\n"+
-			"nothing to sign. `sand status` lists what it does have; `sand new <issue>` is what creates\n"+
+			"nothing to sign. `sand status` lists what it does have; `sand new` is what creates\n"+
 			"one on both machines", o.Box, branch)
 	default:
 		return fmt.Errorf("importing %s from %s failed, and the box has it at %s, so this is neither the\n"+

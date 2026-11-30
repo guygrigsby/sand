@@ -59,6 +59,7 @@ type AgentRun struct {
 	Session string // the session id the harness was given; empty for an --agent command
 	Unit    string // the systemd unit, unique on the box
 	RunDir  string // where run.md, log and end.md live on the box
+	Ticket  string // the Jira key of the assignment the run works, empty for none
 	Out     io.Writer
 }
 
@@ -146,6 +147,7 @@ type runRecord struct {
 	Session   string `yaml:"session"`
 	Unit      string `yaml:"unit"`
 	Checkout  string `yaml:"checkout"`
+	Ticket    string `yaml:"ticket,omitempty"`
 	StartedAt string `yaml:"started_at"`
 }
 
@@ -154,7 +156,7 @@ type runRecord struct {
 func writeRunFile(r AgentRun) error {
 	fm, err := yaml.Marshal(runRecord{
 		Kind: r.Kind, Command: strings.Join(r.Command, " "), Session: r.Session, Unit: r.Unit,
-		Checkout: r.Dir, StartedAt: time.Now().UTC().Format(time.RFC3339),
+		Checkout: r.Dir, Ticket: r.Ticket, StartedAt: time.Now().UTC().Format(time.RFC3339),
 	})
 	if err != nil {
 		return err

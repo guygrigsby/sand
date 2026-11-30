@@ -122,16 +122,24 @@ func shotCmd() *cobra.Command {
 
 func newCmd() *cobra.Command {
 	c := &cobra.Command{
-		Use:   "new <issue-number>",
-		Short: "Start an issue on the sandbox",
-		Args:  cobra.ExactArgs(1),
+		Use:   "new [tickets.csv]",
+		Short: "Give Jira tickets to named agents on the box, all working at once",
+		Long: "Reads tickets from a Jira CSV export (Issue key, Summary, Description, by header\n" +
+			"name), or asks for one at the prompt. Each gets a worktree on the box at\n" +
+			"~/projects/<repo>-worktrees/<key>, a branch <prefix>/<key>-<summary>, a\n" +
+			"tickets/<key>/ticket.md and an agent named after a demon or a monster. Then every\n" +
+			"agent starts at once, each as a unit on the box, writing a PR description when it\n" +
+			"is done. `sand up` opens those as draft PRs. A key already assigned is skipped.",
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runNew(args)
+			return runNew(args, cmd.InOrStdin())
 		},
 	}
 	c.Flags().StringVar(&flagRemote, "remote", "origin", "remote to branch from")
 	c.Flags().StringVar(&flagBase, "base", "main", "base branch")
 	c.Flags().BoolVar(&flagDryRun, "dry-run", false, "show what would be created, change nothing")
+	c.Flags().StringVar(&flagAgent, "agent", "", "run this command on the box instead of the configured harness")
+	c.Flags().StringVar(&flagRepoDir, "repo-dir", "", "repo checkout on the box (default ~/projects/<repo>)")
 	return c
 }
 
