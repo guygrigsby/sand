@@ -166,14 +166,16 @@ func liveAssignments(cfg Config, repo Target) (map[string]string, error) {
 	dir := path.Join(cfg.RemoteDir, segment(repo.Owner), segment(repo.Repo), "tickets")
 	remote := "cd " + remoteQuote(dir) + " 2>/dev/null || exit 0; for d in */; do k=${d%/}; " +
 		`[ -e "$k/withdrawn.md" ] && continue; [ -e "$k/ticket.md" ] || continue; ` +
-		`printf '%s %s\n' "$k" "$(sed -n 's/^agent: //p' "$k/ticket.md")"; done`
+		// The agent from the front matter only: a description can have an "agent:" line too.
+		`printf '%s\t%s\n' "$k" "$(sed -n '2,/^---$/s/^agent: //p' "$k/ticket.md")"; done`
 	out, err := exec.Command(sshBin(), cfg.Host, remote).Output()
 	if err != nil {
 		return nil, fmt.Errorf("listing the assignments on %s: %w", cfg.Host, err)
 	}
 	live := map[string]string{}
 	for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if k, a, ok := strings.Cut(l, " "); ok {
+		// A directory not named for a key is not an assignment, whatever is in it.
+		if k, a, ok := strings.Cut(l, "\t"); ok && ticketKeyRe.MatchString(k) {
 			live[k] = a
 		}
 	}
@@ -281,9 +283,13 @@ func assign(cfg Config, repo Target, repoDir string, t Ticket, agent string) (*a
 		`w="$HOME"/projects/` + shellQuote(segment(repo.Repo)+"-worktrees/"+segment(t.Key)) + `; ` +
 		`mkdir -p "$(dirname "$w")"; git worktree add --quiet -b ` + shellQuote(branch) + ` "$w" "$b"; ` +
 		`printf '%s\n%s\n' "$w" "$b"`
-	out, err := exec.Command(sshBin(), cfg.Host, add).CombinedOutput()
+	// Stdout only: git's warnings go to stderr, and one in the output became the worktree path.
+	var stderr strings.Builder
+	addCmd := exec.Command(sshBin(), cfg.Host, add)
+	addCmd.Stderr = &stderr
+	out, err := addCmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("adding a worktree for %s on %s: %w (%s)", branch, cfg.Host, err, strings.TrimSpace(string(out)))
+		return nil, fmt.Errorf("adding a worktree for %s on %s: %w (%s)", branch, cfg.Host, err, strings.TrimSpace(stderr.String()))
 	}
 	worktree, baseCommit, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
 

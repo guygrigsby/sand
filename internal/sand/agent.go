@@ -122,6 +122,10 @@ func RunAgent(r AgentRun) error {
 	cmd := exec.Command(sshBin(), r.Host, strings.Join(start, " "))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(runScript), r.Out, r.Out
 	if err := cmd.Run(); err != nil {
+		if exitCode(err) == 255 {
+			return fmt.Errorf("lost the ssh connection to %s while starting the agent, so it may not be running; "+
+				"ssh %s systemctl --user status %s says: %w", r.Host, r.Host, r.Unit, err)
+		}
 		return runError(r, err)
 	}
 	fmt.Fprintf(r.Out, "running on %s as %s; Ctrl-C stops watching, not the agent "+

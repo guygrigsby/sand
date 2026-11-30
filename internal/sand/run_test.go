@@ -145,3 +145,18 @@ func TestRunScriptUnderRealSystemd(t *testing.T) {
 		t.Errorf("end.md:\n%s", end)
 	}
 }
+
+// A connection lost before the unit started has started nothing, so saying the agent keeps
+// running would send the operator looking for one.
+func TestRunLostBeforeStartDoesNotClaimARun(t *testing.T) {
+	r := testRun(t, "true")
+	ssh := filepath.Join(t.TempDir(), "ssh-drops-start")
+	if err := os.WriteFile(ssh, []byte("#!/bin/sh\nshift\ncase \"$*\" in *start*) exit 255 ;; esac\nexec /bin/sh -c \"$*\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SAND_SSH", ssh)
+	err := RunAgent(r)
+	if err == nil || strings.Contains(err.Error(), "keeps running") {
+		t.Fatalf("want a not-started error, got %v", err)
+	}
+}

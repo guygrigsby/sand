@@ -158,3 +158,47 @@ func TestUpOpensATicketAsADraftPR(t *testing.T) {
 		t.Errorf("did not open the ticket as a draft PR:\n%s", log)
 	}
 }
+
+// git's warnings go to stderr, and the worktree path was read out of stdout and stderr mixed:
+// an ambiguous base ref made the warning the recorded worktree.
+func TestNewRecordsTheWorktreePathPastGitWarnings(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, _ := harness(t)
+	box, _, _ := boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	mustRun(t, box, "git", "update-ref", "refs/heads/origin/main", "HEAD") // origin/main is now ambiguous
+	cmd := newCmd()
+	flagAgent = "true"
+	captureStdout(t)
+	_ = runNew(nil, strings.NewReader("PLAT-3\nA thing\n"))
+	_ = cmd
+	want := filepath.Join(os.Getenv("HOME"), "projects", "r-worktrees", "PLAT-3")
+	if rec := read(t, filepath.Join(base, "o", "r", "tickets", "PLAT-3", "ticket.md")); !strings.Contains(rec, "worktree: "+want+"\n") {
+		t.Errorf("ticket.md does not record %s:\n%s", want, rec)
+	}
+}
+
+// Only a directory named for a key, and only its front matter, says a ticket is assigned.
+func TestLiveAssignmentsReadsOnlyKeysAndFrontMatter(t *testing.T) {
+	base, _ := harness(t)
+	tickets := filepath.Join(base, "o", "r", "tickets")
+	for dir, body := range map[string]string{
+		"PLAT-1 junk": "---\nkey: PLAT-1\nagent: baal\n---\n",
+		"PLAT-2":      "---\nkey: PLAT-2\nagent: grendel\n---\n\nagent: impostor\n",
+	} {
+		if err := os.MkdirAll(filepath.Join(tickets, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tickets, dir, "ticket.md"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg, _ := Resolve(flagHost, flagRemoteDir)
+	live, err := liveAssignments(cfg, Target{Owner: "o", Repo: "r"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := live["PLAT-1"]; ok || live["PLAT-2"] != "grendel" || len(live) != 1 {
+		t.Errorf("live = %v, want only PLAT-2 by grendel", live)
+	}
+}
