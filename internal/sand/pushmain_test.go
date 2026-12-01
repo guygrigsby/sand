@@ -160,3 +160,39 @@ func TestUpLeavesMainAloneWithoutTheOptIn(t *testing.T) {
 		t.Error("pushed main for a repo that did not opt in")
 	}
 }
+
+// Declining main's push says how to push it by hand. That is a plain push: main is never forced,
+// and a lease read from a stale tracking ref could rewind it.
+func TestDecliningMainsPushNeverAdvisesAForce(t *testing.T) {
+	dir, _ := signRepo(t)
+	mainAhead(t, dir)
+	var out strings.Builder
+	o := signOpts(&out, "n\n")
+	o.Branch, o.Main = "main", true
+	if _, err := Sign(o); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if got := out.String(); strings.Contains(got, "force") || !strings.Contains(got, "git push origin main") {
+		t.Errorf("declining main's push advised:\n%s", got)
+	}
+}
+
+// A signing key missing from the GitHub account signs fine here and lands unverified there. The PR
+// path asks GitHub; main's has to too.
+func TestUpChecksGitHubVerifiedTheMainItPushed(t *testing.T) {
+	dir, _ := signRepo(t)
+	harness(t)
+	mustRun(t, dir, "git", "switch", "--quiet", "main")
+	box := boxOnMain(t, dir)
+	commit(t, box, "m.txt", "m\n", "main: straight to main")
+	t.Setenv("SAND_PUSH_MAIN", "o/r")
+	t.Setenv("GH_UNVERIFIED", "1")
+	cmd := upCmd()
+	flagYes = true
+	t.Cleanup(func() { flagYes = false })
+	out := captureStdout(t)
+	err := runUp(cmd, nil)
+	if printed := out(); err == nil || !strings.Contains(printed, "not verified") {
+		t.Errorf("want main's unverified head reported, got %v\n%s", err, printed)
+	}
+}

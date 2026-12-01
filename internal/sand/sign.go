@@ -353,9 +353,19 @@ func publish(g gitCmd, o SignOpts, answers *bufio.Reader, res *SignResult, branc
 		}
 	}
 
+	main := o.Main && branch == o.Base
 	push := o.Push
 	if !push {
-		push = confirm(answers, o.Out, fmt.Sprintf("Push %s to %s with --force-with-lease?", branch, o.Remote))
+		how := "with --force-with-lease"
+		if main {
+			how = "(fast forward only)"
+		}
+		push = confirm(answers, o.Out, fmt.Sprintf("Push %s to %s %s?", branch, o.Remote, how))
+	}
+	if !push && main {
+		// Never a force for main: a lease read from a stale tracking ref could rewind it.
+		fmt.Fprintf(o.Out, "Not pushed. When ready, `sand up` or `sand sign %s --push`, or by hand:\n  git push %s %s\n", branch, o.Remote, branch)
+		return nil
 	}
 	if !push {
 		fmt.Fprintf(o.Out, "Not pushed. When ready:\n  git push --force-with-lease %s %s\n", o.Remote, branch)
@@ -365,7 +375,7 @@ func publish(g gitCmd, o SignOpts, answers *bufio.Reader, res *SignResult, branc
 		}
 		return nil
 	}
-	if o.Main && branch == o.Base {
+	if main {
 		// A fast forward or nothing: the base is never forced. git refuses a push that is not one,
 		// and the check here says why before it tries.
 		if remoteBefore != "" && exec.Command("git", "merge-base", "--is-ancestor", remoteBefore, head).Run() != nil {

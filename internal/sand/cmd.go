@@ -325,7 +325,10 @@ func runUp(cmd *cobra.Command, args []string) error {
 			if err := signBranch(cmd, b.target.Branch, flagYes, true, !flagDryRun); err != nil {
 				return err
 			}
-			return ensurePushed(b.target.Branch)
+			if err := ensurePushed(b.target.Branch); err != nil || flagDryRun {
+				return err
+			}
+			return verifiedOnGitHub(b.target, b.target.Branch)
 		}
 		if b.hasPR {
 			return runUpTarget(cmd, b.prArgs(), nil)
@@ -488,6 +491,33 @@ func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
 	return nil
 }
 
+// verifiedOnGitHub asks GitHub whether the branch's pushed head carries a signature it verified.
+// A key signs fine on the Mac and lands unverified when it is not on the GitHub account, which only
+// GitHub can say; the PR path asks the same of every commit in the PR.
+func verifiedOnGitHub(repo Target, branch string) error {
+	sha, err := gitCmd{out: os.Stdout}.capture("rev-parse", flagRemote+"/"+branch)
+	if err != nil {
+		return err
+	}
+	var c struct {
+		Commit struct {
+			Verification struct {
+				Verified bool   `json:"verified"`
+				Reason   string `json:"reason"`
+			} `json:"verification"`
+		} `json:"commit"`
+	}
+	if err := ghJSON(&c, "api", "repos/"+repo.Slug()+"/commits/"+sha); err != nil {
+		return fmt.Errorf("asking GitHub about %s's signature: %w", short(sha), err)
+	}
+	if v := c.Commit.Verification; !v.Verified {
+		return fmt.Errorf("%s is pushed, and GitHub reports %s not verified (%s): the signing key is probably "+
+			"not on the GitHub account (Settings → SSH and GPG keys, as a signing key)", branch, short(sha), v.Reason)
+	}
+	fmt.Printf("  GitHub reports %s verified\n", short(sha))
+	return nil
+}
+
 // ensurePushed gets the branch to the remote and proves it landed, rather than trusting that
 // a push that printed nothing did anything. A branch the remote does not have yet is pushed
 // without a lease: there is nothing there to overwrite.
@@ -571,8 +601,17 @@ func signCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
 				main := false
-				if cfg, err := Resolve(flagHost, flagRemoteDir); err == nil && args[0] == flagBase {
-					if repo, err := currentRepo(); err == nil {
+				if args[0] == flagBase {
+					// An error here leaves main refused, which is the safe answer, but says why rather
+					// than letting the refusal name the wrong cause.
+					cfg, err := Resolve(flagHost, flagRemoteDir)
+					var repo Target
+					if err == nil {
+						repo, err = currentRepo()
+					}
+					if err != nil {
+						warn(fmt.Sprintf("cannot tell whether %s is in push_main: %v", args[0], err))
+					} else {
 						main = pushesMain(cfg, repo)
 					}
 				}

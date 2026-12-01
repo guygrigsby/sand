@@ -178,8 +178,10 @@ in its local worktree or a temporary checkout, so the Mac checkout keeps its bra
   commits signed are those not yet on `origin/main`, which nobody has, so rewriting them moves no
   published hash. The push is a plain one, so git refuses anything but a fast forward. If GitHub's
   `main` has moved, the run stops and says to merge on the box; the lease-guarded force push that
-  feature branches get is never used on `main`. Every other repo's `main` is still refused, as are
-  the other protected branches.
+  feature branches get is never used on `main`, and declining the push prints a plain one to run by
+  hand. After the push, `up` asks GitHub whether `main`'s head is verified, as the PR path does,
+  since a key missing from the GitHub account signs fine here. The branch is the `--base` one, `main`
+  by default. Every other repo's base is still refused, as are the other protected branches.
 - **Refusals come before the rewrite:** protected branch (`main`, `master`, `develop`, `trunk`,
   `release/*`), a rebase/merge/cherry-pick in progress, a dirty tree, a branch the box cannot
   hand over, a missing base ref, no common history.

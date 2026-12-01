@@ -49,6 +49,9 @@ case "$*" in
     echo 'https://github.com/o/r/issues/43'
     ;;
   *"/commits?"*)  cat "$GH_COMMITS" ;;
+  *"/commits/"*)
+    if [ "$GH_UNVERIFIED" = 1 ]; then echo '{"commit":{"verification":{"verified":false,"reason":"no_user"}}}';
+    else echo '{"commit":{"verification":{"verified":true,"reason":"valid"}}}'; fi ;;
   *"pr checks"*)
     cat "$GH_CHECKS"
     # gh exits non-zero when a check has failed, which is every run this command is for.
