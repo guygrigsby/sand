@@ -462,8 +462,8 @@ func workPrompt(t Ticket, agent, branch, dir string) string {
 			"as written, write no PR description and end by saying why. If you are stuck, or need a decision "+
 			"only the operator can make, ask through the sand skill's help section, in %s, rather than "+
 			"ending with a question nobody will read. "+
-			"%s Do not run sand or gh, or push.",
-		agent, t.Key, branch, dir, branch, branch, dir, dir, t.Key, path.Join(path.Dir(path.Dir(dir)), "help"), goFixPass)
+			"Do not run sand or gh, or push.",
+		agent, t.Key, branch, dir, branch, branch, dir, dir, t.Key, path.Join(path.Dir(path.Dir(dir)), "help"))
 }
 
 // inboxName is the shape of a file the run board leaves in the inbox. The name reaches ssh

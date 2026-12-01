@@ -440,16 +440,21 @@ func TestDispatchPeerReviewsAfterTheAuditIsAnswered(t *testing.T) {
 	}
 }
 
-// Every pass in a Go repo ends with go fix, so the code each one leaves is current.
-func TestEveryPassAsksForGoFix(t *testing.T) {
+// No pass asks for go fix: run over a whole repo it rewrote files the ticket never touched, and
+// every PR carried a diff nobody asked for.
+func TestNoPassAsksForGoFix(t *testing.T) {
 	tk, _ := ParseTicket("PLAT-1", "x", "", "paste")
 	for name, prompt := range map[string]string{
 		"work":   workPrompt(tk, "shedu", "kim/PLAT-1-x", "/t"),
 		"answer": answerPrompt(branchChecks[0], "PLAT-1", "findings", "/t/pr-description.md"),
+		"merge":  mergePrompt("PLAT-1", "main", "/t"),
 	} {
-		if !strings.Contains(prompt, "go fix ./...") {
-			t.Errorf("the %s prompt does not ask for go fix", name)
+		if strings.Contains(prompt, "go fix") {
+			t.Errorf("the %s prompt asks for go fix", name)
 		}
+	}
+	if strings.Contains(string(skillDoc), "go fix") {
+		t.Error("the skill asks for go fix")
 	}
 }
 

@@ -145,8 +145,8 @@ func mergePrompt(key, base, dir string) string {
 		"never take one side wholesale to make the markers go. Run the repo's tests (`make check` "+
 		"if it has one) until they pass, and commit the merge. Do not rebase, do not force anything, "+
 		"do not push: the Mac signs and pushes once you finish. If a conflict needs a decision only "+
-		"the operator can make, run `git merge --abort` and ask them with a help request `to: operator`. "+
-		goFixPass, key, base, dir, base, base)
+		"the operator can make, run `git merge --abort` and ask them with a help request `to: operator`.",
+		key, base, dir, base, base)
 }
 
 // signAndPush signs the commits a box branch adds and pushes it, in the repo's Mac checkout: the

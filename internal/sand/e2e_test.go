@@ -228,13 +228,19 @@ func harness(t *testing.T) (remoteBase, ghLog string) {
 
 	ghLog = filepath.Join(dir, "gh.log")
 	remoteBase = filepath.Join(dir, "box")
-	// Commands return once their agents start, so a test can end with one still going; it must
-	// be done before the temp dir goes. Registered after TempDir, so it runs first.
+	// Commands return once their agents start, so a test can end with a unit still going, its
+	// ExecStopPost included, which writes after end.md. Every fake unit must be inactive before
+	// the temp dir goes. Registered after TempDir, so it runs first.
 	t.Cleanup(func() {
 		for range 200 {
-			runs, _ := filepath.Glob(filepath.Join(remoteBase, "*", "*", "runs", "*", "run.md"))
-			ended, _ := filepath.Glob(filepath.Join(remoteBase, "*", "*", "runs", "*", "end.md"))
-			if len(ended) >= len(runs) {
+			states, _ := filepath.Glob(filepath.Join(dir, "systemd", "*", "state"))
+			active := 0
+			for _, st := range states {
+				if b, _ := os.ReadFile(st); strings.TrimSpace(string(b)) != "inactive" {
+					active++
+				}
+			}
+			if active == 0 {
 				return
 			}
 			time.Sleep(50 * time.Millisecond)

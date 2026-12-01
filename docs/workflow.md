@@ -364,7 +364,7 @@ finished, so the peer review reads the branch the audit changed. Both read the d
 dispatcher prepared. The peer reviewer has the helper's read tools and no shell, and both are one
 `branchCheck` table entry in `dispatch.go`. Guy asked for a regular review on top of GLM's. Its
 files are `peer-review-run.md`, `peer-review.md` and `peer-review-resumed.md`, and `up` waits for
-both. Every pass's prompt also ends with `go fix ./...` in a Go repo.
+both. No pass asks for `go fix`: run over a whole repo it rewrote files the ticket never touched, and every PR carried a diff nobody asked for.
 
 ### The audit
 

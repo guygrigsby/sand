@@ -102,7 +102,7 @@ func retryWork(base string, repo Target, dir string, out io.Writer) error {
 	r := AgentRun{
 		Dir: worktree, Lock: dispatchCheckout(worktree).lock(base, repo.Repo),
 		Command: resumeArgs(ticket, session),
-		Prompt:  fmt.Sprintf("Your last run on ticket %s ended %s. Carry on with the ticket from where it stopped. "+goFixPass, key, outcome),
+		Prompt:  fmt.Sprintf("Your last run on ticket %s ended %s. Carry on with the ticket from where it stopped.", key, outcome),
 		Kind:    "resume", Session: session, Ticket: key,
 		Unit: "sand-" + segment(repo.Repo) + "-" + id, RunDir: filepath.Join(base, repo.Owner, repo.Repo, "runs", id), Out: out,
 	}
