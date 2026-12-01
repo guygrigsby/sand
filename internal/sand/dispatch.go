@@ -672,13 +672,23 @@ func helpPrompt(helper, from, key, question string) string {
 // askFixer starts nahid on a help request: the same request and response files as a helper,
 // so the requester resumes with its answer, but with nahid's tools and rules.
 func askFixer(base string, repo Target, dir, from, key, ticket, question string, out io.Writer) error {
-	worktree := frontMatterValue(ticket, "worktree")
+	refuse := func(why string) error {
+		return writeAtomic(filepath.Join(dir, "response.md"), "---\nhelper: none\noutcome: refused\n---\n\n"+why+"\n")
+	}
+	if fixRuns(base, repo, key) >= 2*maxFixes {
+		return refuse(fmt.Sprintf("No help: %s has come to ticket %s %d times; ask the operator.", fixerName, key, 2*maxFixes))
+	}
+	worktree, ok := fixerCheckout(ticket, key)
+	if !ok {
+		return refuse(fmt.Sprintf("No help: %s works only in ticket %s's own worktree, on its own branch.", fixerName, key))
+	}
 	id, session := runID(), newSessionID()
 	run := AgentRun{
 		Dir: worktree, Lock: dispatchCheckout(worktree).lock(base, repo.Repo),
 		Command: fixerArgs(session),
 		Prompt: fixPrompt(key, filepath.Join(base, repo.Owner, repo.Repo, "tickets", key), worktree,
-			from+" asks you for help, in "+dir+"/request.md:\n\n"+question+"\n\nAnswer them in your final message; it becomes their response."),
+			from+" asks you for help, in "+dir+"/request.md. Answer them in your final message; it becomes their response. "+
+				"Their question:\n\n"+question),
 		Kind: "fix", Session: session, Ticket: key,
 		Unit: "sand-" + segment(repo.Repo) + "-" + id, RunDir: filepath.Join(base, repo.Owner, repo.Repo, "runs", id), Out: out,
 	}

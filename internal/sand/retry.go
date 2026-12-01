@@ -49,8 +49,12 @@ type failedStep struct {
 	run   string      // the run that failed; for "stuck", when dispatch-error.md was written
 }
 
-// what says the failure in a few words, for a prompt or a record.
+// what says the failure in a few words, for a prompt or a record. The run id comes from a marker
+// the box wrote, so one off its shape is not repeated.
 func (f failedStep) what() string {
+	if !runIDRe.MatchString(f.run) && f.kind != "stuck" {
+		f.run = "unknown"
+	}
 	switch f.kind {
 	case "stuck":
 		return "the dispatcher is stuck on its next step (dispatch-error.md)"

@@ -29,7 +29,12 @@ no agent on the box should patch around those.
 - It runs as the box's one user with every tool, so its rules are the prompt's and the skill's,
   as agent separation is. What holds is the Mac side: it cannot approve, publish or post,
   because the approvals and pull records live on the Mac.
-- Two Fable runs a ticket at most, and only when something failed.
+- The cap is counted from the ticket's `fix` runs, so resetting `fix-run.md` does not lift it.
+  Help requests to nahid count too: four runs a ticket at most. The box writes the runs as well,
+  so this stops a loop, not an attacker; a GLM-5.3 review found the first cap lived in a file any
+  agent could reset, and the help path had none.
+- nahid runs only in the ticket's own worktree, as git records it, with the branch that names
+  the ticket out. Its prompt fences the box text that brought it, as a helper's does.
 
 ## Alternatives considered
 
