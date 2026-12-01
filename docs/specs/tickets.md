@@ -322,6 +322,11 @@ upload, or its header and the rows the operator picked, each exactly as uploaded
 `<yyyymmdd-hhmmss>-<name>.csv` in UTC; call that file name F, as in `20261130-213401-tickets.csv`.
 It writes `F.tmp` first and renames it to F, so a reader never sees half a file and never reads a
 `.tmp`. The Mac consumes it with `sand new`, through the phase 3 sensor.
+- The Mac claims a file before it reads it, by renaming F to `inbox/F.taking`. The page's
+  `inbox/*.csv` glob skips that, and the page shows it as being taken and refuses to edit it. So
+  what the operator is asked about is what ends up in done/.
+- A run that dies holding a claim leaves `F.taking` behind. The next `sand new --inbox` takes it
+  again: it asks again, and skips keys already assigned. It is never renamed back to F.
 - A consumed CSV moves to `inbox/done/F`.
 - A CSV that does not parse moves to `inbox/rejected/F`, with `inbox/rejected/F.error` beside it,
   as in `20261130-213401-tickets.csv.error`. The error file holds sand's error, which names the

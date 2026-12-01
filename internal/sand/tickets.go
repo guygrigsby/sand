@@ -17,6 +17,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -433,14 +434,17 @@ var inboxName = regexp.MustCompile(`\A[A-Za-z0-9][A-Za-z0-9._-]*\.csv\z`)
 
 // newFromInbox takes every CSV waiting in the box's inbox. Any agent on the box can write
 // there, so each file's tickets are shown and asked about, and nothing is assigned on its own.
-// A confirmed file moves to done/ once its tickets are assigned. A declined one, or one that
-// does not parse, moves to rejected/ with F.error saying why. A file still in the inbox when
-// anything fails is taken again next time, and keys already assigned are skipped then.
+//
+// A file is claimed before it is read: F is renamed F.taking, which the run board shows as being
+// taken and will not edit, so what was asked about is what moves to done/. A confirmed file moves
+// to done/F once its tickets are assigned. A declined one, or one that does not parse, moves to
+// rejected/F with F.error saying why. A run that dies leaves F.taking, and the next run takes it
+// again: it asks again, and keys already assigned are skipped then.
 func newFromInbox(cfg Config, repo Target, answers *bufio.Reader) error {
 	inbox := path.Join(cfg.RemoteDir, segment(repo.Owner), segment(repo.Repo), "inbox")
 	list := "d=" + remoteQuote(inbox) + `; ` +
 		`if [ -L "$d" ] || [ -L "$(dirname "$d")" ]; then echo "$d or its repo directory is a symlink" >&2; exit 3; fi; ` +
-		`cd "$d" 2>/dev/null || exit 0; for f in *.csv; do [ -f "$f" ] && [ ! -L "$f" ] && printf '%s\n' "$f"; done`
+		`cd "$d" 2>/dev/null || exit 0; for f in *.csv *.csv.taking; do [ -f "$f" ] && [ ! -L "$f" ] && printf '%s\n' "$f"; done; exit 0`
 	var stderr strings.Builder
 	listCmd := exec.Command(sshBin(), cfg.Host, list)
 	listCmd.Stderr = &stderr
@@ -448,26 +452,52 @@ func newFromInbox(cfg Config, repo Target, answers *bufio.Reader) error {
 	if err != nil {
 		return fmt.Errorf("reading the inbox on %s: %w (%s)", cfg.Host, err, strings.TrimSpace(stderr.String()))
 	}
-	var names []string
+	// waiting and taken are file names without .taking: F.
+	var waiting, taken []string
 	for f := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
-		if f != "" {
-			names = append(names, f)
+		base, claimed := strings.CutSuffix(f, ".taking")
+		switch {
+		case f == "":
+		case !inboxName.MatchString(base):
+			warn(fmt.Sprintf("%s:%s/%s is not an inbox file name; skipped", cfg.Host, inbox, f))
+		case claimed:
+			taken = append(taken, base)
+		default:
+			waiting = append(waiting, base)
 		}
 	}
-	if len(names) == 0 {
+	if len(waiting)+len(taken) == 0 {
 		fmt.Printf("nothing waiting in %s:%s\n", cfg.Host, inbox)
 		return nil
 	}
+	if flagDryRun {
+		taken = append(taken, waiting...)
+	} else if len(waiting) > 0 {
+		var claim strings.Builder
+		claim.WriteString("cd " + remoteQuote(inbox) + " && for f in")
+		for _, f := range waiting {
+			claim.WriteString(" " + shellQuote(f))
+		}
+		claim.WriteString(`; do [ -f "$f" ] && mv -- "$f" "$f.taking" && printf '%s\n' "$f"; done; exit 0`)
+		out, err := exec.Command(sshBin(), cfg.Host, claim.String()).Output()
+		if err != nil {
+			return fmt.Errorf("claiming the inbox files on %s: %w", cfg.Host, err)
+		}
+		// A file gone before its claim was removed on the page: nothing to ask about.
+		taken = append(taken, strings.Fields(string(out))...)
+	}
+	slices.Sort(taken)
+
 	var tickets []Ticket
 	var confirmed []string
-	for _, f := range names {
-		if !inboxName.MatchString(f) {
-			warn(fmt.Sprintf("%s:%s/%s is not an inbox file name; skipped", cfg.Host, inbox, f))
-			continue
+	for _, f := range taken {
+		src := f + ".taking"
+		if flagDryRun && slices.Contains(waiting, f) {
+			src = f
 		}
-		raw, err := exec.Command(sshBin(), cfg.Host, "cat -- "+remoteQuote(path.Join(inbox, f))).Output()
+		raw, err := exec.Command(sshBin(), cfg.Host, "cat -- "+remoteQuote(path.Join(inbox, src))).Output()
 		if err != nil {
-			return fmt.Errorf("reading %s:%s/%s: %w", cfg.Host, inbox, f, err)
+			return fmt.Errorf("reading %s:%s/%s: %w", cfg.Host, inbox, src, err)
 		}
 		fmt.Printf("\n%s:\n", f)
 		ts, err := ParseTicketsCSV(strings.NewReader(string(raw)))
@@ -501,17 +531,18 @@ func newFromInbox(cfg Config, repo Target, answers *bufio.Reader) error {
 	return err
 }
 
-// moveInbox moves an inbox file under done/ or rejected/, and writes why beside a rejected one.
-// A move that fails is a warning: the file stays in the inbox and is asked about again.
+// moveInbox moves a claimed inbox file, F.taking, to done/F or rejected/F, and writes why
+// beside a rejected one. A move that fails is a warning: F.taking stays, and the next run
+// takes it again.
 func moveInbox(cfg Config, inbox, f, to, why string) {
 	dest := path.Join(to, f)
-	remote := "cd " + remoteQuote(inbox) + " && mkdir -p " + shellQuote(to) + " && mv -- " + shellQuote(f) + " " + shellQuote(dest)
+	remote := "cd " + remoteQuote(inbox) + " && mkdir -p " + shellQuote(to) + " && mv -- " + shellQuote(f+".taking") + " " + shellQuote(dest)
 	if why != "" {
 		remote += " && cat > " + shellQuote(dest+".error")
 	}
 	cmd := exec.Command(sshBin(), cfg.Host, remote)
 	cmd.Stdin = strings.NewReader(why + "\n")
 	if out, err := cmd.CombinedOutput(); err != nil {
-		warn(fmt.Sprintf("could not move %s to %s/ on %s (%v, %s); it stays in the inbox", f, to, cfg.Host, err, strings.TrimSpace(string(out))))
+		warn(fmt.Sprintf("could not move %s.taking to %s/ on %s (%v, %s); the next run takes it again", f, to, cfg.Host, err, strings.TrimSpace(string(out))))
 	}
 }

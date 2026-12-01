@@ -162,8 +162,9 @@ opens each as a draft PR. The model and its decisions: `docs/specs/tickets.md`, 
   row fails the whole file and names the row: a batch half imported is harder to reason about
   than fixing one line and running it again.
 - **`sand new --inbox` takes the CSVs the run board left on the box**, in
-  `<remote_dir>/<owner>/<repo>/inbox/`, one file at a time: it lists the tickets, asks, then
-  assigns and moves the file to `done/`. A declined file, or one that does not parse, moves to
+  `<remote_dir>/<owner>/<repo>/inbox/`, one file at a time. It first claims every waiting file by renaming it
+  `F.taking`, which the page will not edit, so `done/` records exactly what was asked about. Then
+  it lists the tickets, asks, assigns, and moves the file to `done/`. A declined file, or one that does not parse, moves to
   `rejected/` with `F.error` saying why. The file moves only after its tickets are assigned, so a
   run that dies leaves it waiting, and the rerun skips keys already assigned. A symlinked inbox or
   repo directory is refused, so one upload cannot start agents in another repo's checkout.

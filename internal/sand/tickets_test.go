@@ -388,3 +388,56 @@ func TestNewRefusesAWithdrawnKeyUntilItIsCleared(t *testing.T) {
 		t.Error("the withdrawal went missing")
 	}
 }
+
+// claimProbe answers the confirmation, noting what the inbox held at that moment.
+type claimProbe struct {
+	inbox, name string
+	seen        []string
+	answer      *strings.Reader
+}
+
+func (c *claimProbe) Read(p []byte) (int, error) {
+	if c.seen == nil {
+		entries, _ := os.ReadDir(c.inbox)
+		c.seen = []string{}
+		for _, e := range entries {
+			c.seen = append(c.seen, e.Name())
+		}
+	}
+	return c.answer.Read(p)
+}
+
+// done/ is the record of what was assigned, so the file is claimed before it is read: an edit
+// on the page after the read would otherwise be what moved to done/.
+func TestNewFromInboxClaimsAFileBeforeReadingIt(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, _ := harness(t)
+	boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	name := "20261130-100000-a.csv"
+	inbox := inboxFile(t, base, name, "Issue key,Summary\nPLAT-1,Fix the leak\n")
+	// A claim left by a run that died: taken again, under its own name.
+	inboxFile(t, base, "20261130-090000-old.csv.taking", "Issue key,Summary\nPLAT-2,Left over\n")
+	cmd := newCmd()
+	flagAgent, flagInbox = "true", true
+	t.Cleanup(func() { flagInbox = false })
+	probe := &claimProbe{inbox: inbox, name: name, answer: strings.NewReader("y\ny\n")}
+	out := captureStdout(t)
+	if err := runNew(nil, probe); err != nil {
+		t.Fatalf("new --inbox: %v\n%s", err, out())
+	}
+	_ = cmd
+	if !slices.Contains(probe.seen, name+".taking") || slices.Contains(probe.seen, name) {
+		t.Errorf("asked before claiming %s; the inbox held %v", name, probe.seen)
+	}
+	for _, p := range []string{"done/" + name, "done/20261130-090000-old.csv"} {
+		if _, err := os.Stat(filepath.Join(inbox, p)); err != nil {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+	for _, p := range []string{name, name + ".taking", "20261130-090000-old.csv.taking"} {
+		if _, err := os.Stat(filepath.Join(inbox, p)); err == nil {
+			t.Errorf("%s is still in the inbox", p)
+		}
+	}
+}
