@@ -515,9 +515,17 @@ func stepHelp(base string, repo Target, dir string, out io.Writer) error {
 		return refuse(notOwn)
 	}
 	// A question for the operator waits for the run board to write response.md. The step after
-	// that, resuming the requester, is the same as for an agent's answer.
+	// that, resuming the requester, is the same as for an agent's answer. The Mac is told once,
+	// and asked.md records that it was.
 	if to == operatorName {
-		return nil
+		if exists(filepath.Join(dir, "asked.md")) {
+			return nil
+		}
+		e := Event{Type: "question.asked", Repo: repo.Owner + "/" + repo.Repo, Ticket: key, Help: filepath.Base(dir)}
+		if err := writeEvent(base, e); err != nil {
+			return err
+		}
+		return writeAtomic(filepath.Join(dir, "asked.md"), "---\nevent: question.asked\n---\n")
 	}
 	var helper rosterAgent
 	if tier, ok := parseTier(to); ok {

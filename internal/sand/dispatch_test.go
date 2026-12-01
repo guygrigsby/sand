@@ -1,6 +1,7 @@
 package sand
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -449,5 +450,28 @@ func TestEveryPassAsksForGoFix(t *testing.T) {
 		if !strings.Contains(prompt, "go fix ./...") {
 			t.Errorf("the %s prompt does not ask for go fix", name)
 		}
+	}
+}
+
+// The Mac hears of an operator's question once, however many dispatches pass over it while it
+// waits for an answer.
+func TestDispatchTellsTheMacOfAnOperatorsQuestionOnce(t *testing.T) {
+	base, _, _ := dispatchBox(t)
+	helpRequest(t, base, "shedu-4", "---\nfrom: shedu\nto: operator\nticket: PLAT-1\n---\n\nWrap every client?\n")
+	for range 2 {
+		if err := Dispatch(base, os.Stdout); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, _ := filepath.Glob(filepath.Join(base, "events", "*.json"))
+	if len(files) != 1 {
+		t.Fatalf("%d events for one question, want 1", len(files))
+	}
+	e, err := ParseEvent(bytes.TrimSpace([]byte(read(t, files[0]))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Type != "question.asked" || e.Ticket != "PLAT-1" || e.Help != "shedu-4" {
+		t.Errorf("event %+v", e)
 	}
 }

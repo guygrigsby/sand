@@ -260,7 +260,9 @@ each step, so a second dispatch over the same files does nothing:
 
 The box knows the moment a run ends; the Mac, which alone can push, used to find out when Guy ran
 a command. ADR 0003 has the design. Producers write one JSON file per fact under
-`<remote_dir>/events/`, through a rename: `end.sh` writes `run.ended` for every run. `sand box
+`<remote_dir>/events/`, through a rename: `end.sh` writes `run.ended` for every run, and dispatch
+writes `question.asked` for a question to the operator, once, with `asked.md` beside the request
+to say so. `sand box
 events`, run by the Mac over its own ssh, sends every file as a line, waits on inotify for the
 next, and deletes a file when the Mac answers `ack <id>`, so nothing is lost while the Mac sleeps.
 
