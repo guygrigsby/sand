@@ -26,7 +26,7 @@ func readyTicket(t *testing.T, base, key, branch string) string {
 func TestApprovedTicketsPublishOnTheirOwn(t *testing.T) {
 	base, _ := harness(t)
 	mac := t.TempDir()
-	cfg := Config{Host: "box", RemoteDir: base, Checkouts: "o/r=" + mac}
+	cfg := Config{Host: "box", RemoteDir: base, Checkouts: "o/r=" + mac, BranchPrefix: "guy"}
 	ready := readyTicket(t, base, "PLAT-7", "guy/PLAT-7-fix")
 	readyTicket(t, base, "PLAT-8", "guy/PLAT-8-fix") // never approved here
 	readyTicket(t, base, "PLAT-9", "guy/PLAT-9-fix") // its PR is open already
@@ -108,7 +108,7 @@ func TestSweepTakesUploadsOnlyWhenOneWaits(t *testing.T) {
 // no more.
 func TestTheSweepLeavesAClosedPRClosed(t *testing.T) {
 	base, _ := harness(t)
-	cfg := Config{Host: "box", RemoteDir: base, Checkouts: "o/r=/mac/r"}
+	cfg := Config{Host: "box", RemoteDir: base, Checkouts: "o/r=/mac/r", BranchPrefix: "guy"}
 	tdir := readyTicket(t, base, "PLAT-7", "guy/PLAT-7-fix")
 	approve("o/r", "PLAT-7")
 	t.Setenv("GH_PR_LIST", writeTemp(t, `[]`))

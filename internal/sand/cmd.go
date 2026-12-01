@@ -25,6 +25,7 @@ var (
 	flagRemoteDir   string
 	flagPR          string
 	flagTicket      string
+	flagMergeOf     string
 	flagDryRun      bool
 	flagAll         bool
 	flagRemote      string
@@ -638,6 +639,7 @@ func signCmd() *cobra.Command {
 	c.Flags().BoolVar(&flagOtherAuth, "allow-other-authors", false,
 		"sign commits made by someone other than this machine's git identity")
 	c.Flags().BoolVar(&flagPush, "push", false, "push with --force-with-lease once verified, without asking")
+	c.Flags().StringVar(&flagMergeOf, "merge-of", "", "sign only if the tip is one merge of the base into this PR head (how sand watch signs a conflict merge)")
 	c.Flags().BoolVar(&flagDryRun, "dry-run", false, "show what would be signed, rewrite nothing and push nothing")
 	return c
 }
@@ -659,6 +661,7 @@ func signBranch(cmd *cobra.Command, branch string, yes, main, push bool) error {
 		Box:               boxURL,
 		BoxHost:           boxHost,
 		BoxDir:            co.dir,
+		MergeOf:           flagMergeOf,
 	})
 	return err
 }

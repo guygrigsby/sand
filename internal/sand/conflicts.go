@@ -5,11 +5,12 @@ package sand
 // Mac signs, as the ring has it. Only GitHub can say a PR conflicts, so the Mac's sweep asks.
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -43,7 +44,7 @@ func mergeConflicts(cfg Config, slug string, show func(title, msg string) error,
 		}
 	}) {
 		a := all[key]
-		if a.withdrawn || a.merged || !isApproved(slug, key) || !validBranch(a.branch) {
+		if a.withdrawn || a.merged || !isApproved(slug, key) || !ticketsOwnBranch(cfg, key, a.branch) {
 			continue
 		}
 		var prs []openPR
@@ -62,50 +63,79 @@ func mergeConflicts(cfg Config, slug string, show func(title, msg string) error,
 	}
 }
 
-// mergeStep is one conflicting PR's next step, and what to tell the operator, if anything.
+// mergeStep is one conflicting PR's next step, and what to tell the operator, if anything. What
+// it acts on is the Mac's own record of the merge it started (mergeRecord), never the box's
+// merge-run.md, and the push is held by sign --merge-of to one merge of the base into the PR head.
 func mergeStep(cfg Config, repo Target, key, branch string, pr openPR) string {
 	co, err := boxWorktree(cfg.Host, checkoutDir(repo), branch)
 	if err != nil || !co.linked {
 		return ""
 	}
-	td := repo.ticketPath(cfg.RemoteDir, key)
-	runs := path.Join(cfg.RemoteDir, segment(repo.Owner), segment(repo.Repo), "runs")
-	out, err := readBox(cfg, "td="+remoteQuote(td)+" runs="+remoteQuote(runs)+" wt="+remoteQuote(co.dir)+
-		" b="+shellQuote(branch)+" base="+shellQuote(pr.BaseRefName)+"; "+
-		`fm() { sed -n "2,/^---$/s/^$1: //p" "$2" 2>/dev/null; }; r=$(fm run "$td/merge-run.md"); h=$(fm head "$td/merge-run.md"); `+
-		`o=; [ -n "$r" ] && o=$(fm outcome "$runs/$r/end.md"); `+
-		`git -C "$wt" fetch -q origin "$base" >/dev/null 2>&1; m=0; `+
-		`git -C "$wt" merge-base --is-ancestor "origin/$base" "refs/heads/$b" 2>/dev/null && m=1; `+
-		`printf '%s\t%s\t%s\t%s\n' "$r" "$h" "$o" "$m"`)
+	rec, _ := mergeRecord(repo.Slug(), key)
+	if rec.head != pr.HeadRefOid {
+		return startMerge(cfg, repo, key, co, pr)
+	}
+	if rec.done {
+		return "" // this head had its one merge; a new head gets the next
+	}
+	end := path.Join(cfg.RemoteDir, segment(repo.Owner), segment(repo.Repo), "runs", rec.run, "end.md")
+	out, err := readBox(cfg, "sed -n '2,/^---$/s/^outcome: //p' "+remoteQuote(end)+" 2>/dev/null; true")
 	if err != nil {
 		return ""
 	}
-	f := strings.Split(strings.TrimRight(out, "\n"), "\t")
-	if len(f) != 4 {
-		return ""
-	}
-	run, head, outcome, merged := f[0], f[1], f[2], f[3] == "1"
-	switch {
-	case head != pr.HeadRefOid || !runIDRe.MatchString(run):
-		return startMerge(cfg, repo, key, co, pr)
-	case outcome == "":
+	outcome := strings.TrimSpace(out)
+	if outcome == "" {
 		return "" // the merge is running; its end starts a sweep
-	case outcome == "finished" && merged:
-		dir, err := checkoutFor(cfg, repo.Slug())
-		if err != nil {
-			return fmt.Sprintf("%s: merged %s on the box, and %v", key, pr.BaseRefName, err)
-		}
-		if err := signAndPush(dir, branch, pr.BaseRefName); err != nil {
-			return fmt.Sprintf("%s: merged %s on the box, but signing and pushing failed: %v", key, pr.BaseRefName, err)
-		}
-		return fmt.Sprintf("%s: merged %s and pushed", key, pr.BaseRefName)
 	}
-	// Reported once a run: the next PR head, after someone fixes it, gets a merge of its own.
-	if first, _ := boxHolds(cfg, "[ ! -e "+remoteQuote(td+"/merge-run.reported")+" ] && touch "+remoteQuote(td+"/merge-run.reported")); !first {
-		return ""
+	// One attempt a head, whatever happens next, so a merge that will not sign is not a loop.
+	if err := recordMerge(repo.Slug(), key, mergeRun{head: rec.head, run: rec.run, done: true}); err != nil {
+		return fmt.Sprintf("%s: could not record its merge on this Mac: %v", key, err)
 	}
-	return fmt.Sprintf("%s: its PR conflicts with %s, and the merge agent's run %s ended %s without merging it; "+
-		"its log says why", key, pr.BaseRefName, run, cmp.Or(outcome, "unknown"))
+	if outcome != "finished" {
+		return fmt.Sprintf("%s: its PR conflicts with %s, and the merge agent's run %s ended %s; its log says why",
+			key, pr.BaseRefName, rec.run, outcome)
+	}
+	dir, err := checkoutFor(cfg, repo.Slug())
+	if err != nil {
+		return fmt.Sprintf("%s: merged %s on the box, and %v", key, pr.BaseRefName, err)
+	}
+	if err := signAndPush(dir, branch, pr.BaseRefName, pr.HeadRefOid); err != nil {
+		return fmt.Sprintf("%s: the merge of %s was not signed or pushed: %v", key, pr.BaseRefName, err)
+	}
+	return fmt.Sprintf("%s: merged %s and pushed", key, pr.BaseRefName)
+}
+
+// mergeRun is the Mac's record of the merge it started for a ticket: the PR head it was for, the
+// run, and whether that head has had its one attempt.
+type mergeRun struct {
+	head, run string
+	done      bool
+}
+
+// recordMerge writes the Mac's record of a ticket's merge.
+func recordMerge(repo, key string, m mergeRun) error {
+	p, err := statePath("merges", repo, key)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(p, fmt.Appendf(nil, "%s %s %t\n", m.head, m.run, m.done), 0o600)
+}
+
+// mergeRecord is the Mac's record of a ticket's merge, if there is one.
+func mergeRecord(repo, key string) (mergeRun, bool) {
+	p, err := statePath("merges", repo, key)
+	if err != nil {
+		return mergeRun{}, false
+	}
+	b, err := os.ReadFile(p)
+	f := strings.Fields(string(b))
+	if err != nil || len(f) != 3 || !oidRe.MatchString(f[0]) || !runIDRe.MatchString(f[1]) {
+		return mergeRun{}, false
+	}
+	return mergeRun{head: f[0], run: f[1], done: f[2] == "true"}, true
 }
 
 // startMerge starts the merge agent for one PR head and records it in merge-run.md. A tree
@@ -123,9 +153,13 @@ func startMerge(cfg Config, repo Target, key string, co boxCheckout, pr openPR) 
 		}
 		return fmt.Sprintf("%s: could not start its merge agent: %v", key, err)
 	}
+	if err := recordMerge(repo.Slug(), key, mergeRun{head: pr.HeadRefOid, run: path.Base(run.RunDir)}); err != nil {
+		return fmt.Sprintf("%s: started its merge agent, but could not record it on this Mac: %v", key, err)
+	}
+	// merge-run.md is for the run board to show; nothing on the Mac reads it.
 	td := repo.ticketPath(cfg.RemoteDir, key)
 	q := remoteQuote(td)
-	cmd := boxShell(cfg.Host, "rm -f "+q+"/merge-run.reported && cat > "+q+"/.merge-run.md.tmp && mv "+q+"/.merge-run.md.tmp "+q+"/merge-run.md")
+	cmd := boxShell(cfg.Host, "cat > "+q+"/.merge-run.md.tmp && mv "+q+"/.merge-run.md.tmp "+q+"/merge-run.md")
 	cmd.Stdin = strings.NewReader("---\nrun: " + path.Base(run.RunDir) + "\nhead: " + pr.HeadRefOid + "\nbase: " + pr.BaseRefName +
 		"\nstarted_at: " + time.Now().UTC().Format(time.RFC3339) + "\n---\n")
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -146,9 +180,10 @@ func mergePrompt(key, base, dir string) string {
 		key, base, dir, base, base)
 }
 
-// signAndPush signs the commits a box branch adds and pushes it, in the repo's Mac checkout: the
-// sign step of up without the replies. --yes because the ticket was approved.
-var signAndPush = func(dir, branch, base string) error {
-	_, err := runSand(dir, "sign", branch, "--yes", "--push", "--base", base)
+// signAndPush signs a conflict merge and pushes it, in the repo's Mac checkout: the sign step of
+// up without the replies, held by --merge-of to one merge of base into prHead. --yes because the
+// ticket was approved.
+var signAndPush = func(dir, branch, base, prHead string) error {
+	_, err := runSand(dir, "sign", branch, "--yes", "--push", "--base", base, "--merge-of", prHead)
 	return err
 }

@@ -98,7 +98,7 @@ func publishApproved(cfg Config, slug string, show func(title, msg string) error
 	})
 	for _, key := range keys {
 		a := all[key]
-		if a.withdrawn || a.merged || !a.described || a.published != "" || !isApproved(slug, key) || !validBranch(a.branch) {
+		if a.withdrawn || a.merged || !a.described || a.published != "" || !isApproved(slug, key) || !ticketsOwnBranch(cfg, key, a.branch) {
 			continue
 		}
 		if checkAudit(cfg, Target{Owner: owner, Repo: name, Ticket: key}) != nil {
@@ -187,4 +187,11 @@ var runIntake = func(log io.Writer) error {
 	cmd := exec.CommandContext(ctx, self, "new", "--inbox", "--dialog")
 	cmd.Stdout, cmd.Stderr = log, log
 	return cmd.Run()
+}
+
+// ticketsOwnBranch reports whether branch is key's by its name: ticket.md says which branch a
+// ticket works, and the box writes ticket.md, so an approval acts only on the branch that names it.
+func ticketsOwnBranch(cfg Config, key, branch string) bool {
+	k, ok := ticketFromBranch(cfg.BranchPrefix, branch)
+	return ok && k == key && validBranch(branch)
 }

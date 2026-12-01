@@ -52,6 +52,11 @@ type SignOpts struct {
 	// identity. Off by default: see checkSigningIdentity.
 	AllowOtherAuthors bool
 
+	// MergeOf holds an unattended sign of a conflict merge to its shape: the tip must be one merge
+	// commit whose first parent is this PR head and whose second holds the remote's base. Empty
+	// for every sign a person runs.
+	MergeOf string
+
 	// Main allows the branch to be the base itself, for a repo the operator listed in push_main.
 	// Only its commits not yet on the remote are signed, and the push is a fast forward.
 	Main bool
@@ -144,6 +149,11 @@ func Sign(o SignOpts) (SignResult, error) {
 	}
 	res.Head = head
 	imported := head // what the box had when this run started, for alignBox
+	if o.MergeOf != "" {
+		if err := checkMergeOf(g, head, o.MergeOf, base); err != nil {
+			return res, err
+		}
+	}
 	// Pin the lease before signing. A background fetch must not authorize replacing
 	// commits that appeared while the operator was reviewing or signing this head.
 	remoteBefore, err := pinRemoteBranch(g, o, branch)
@@ -1324,4 +1334,24 @@ func hasSignature(raw string) bool {
 		}
 	}
 	return false
+}
+
+// checkMergeOf refuses a tip that is not exactly one merge of base into the PR head prHead. The
+// box writes every file that said a merge happened, so the commits themselves are what is
+// checked, on the Mac, against the Mac's own fetch of the remote (ADR 0005).
+func checkMergeOf(g gitCmd, head, prHead, base string) error {
+	parents, err := g.capture("rev-list", "--parents", "-n", "1", head)
+	if err != nil {
+		return err
+	}
+	f := strings.Fields(parents)
+	refuse := fmt.Errorf("refusing to sign: %s is not one merge of %s into the PR head %s, which is all an unattended merge may push",
+		short(head), base, short(prHead))
+	if len(f) != 3 || f[1] != prHead {
+		return refuse
+	}
+	if exec.Command("git", "merge-base", "--is-ancestor", base, f[2]).Run() != nil {
+		return refuse
+	}
+	return nil
 }

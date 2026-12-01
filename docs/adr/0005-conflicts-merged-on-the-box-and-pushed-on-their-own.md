@@ -20,7 +20,15 @@ knows a PR conflicts, the box has no gh, and only the box merges and edits code 
 2. **The Mac signs and pushes when the merge holds the base.** Once that run has finished and the
    branch contains `origin/<base>`, the sweep runs `sand sign <branch> --yes --push`. That is
    signing and pushing only, never `up`, so no drafted reply is posted with it.
-3. **A merge that fails is reported once.** The operator decides, and a new PR head after that
+3. **What authorizes the push is the Mac's, not the box's.** A GLM-5.3 review found every input to
+   the first version's push was box-writable: `merge-run.md`, the run's `end.md`, and the "has the
+   base" probe, which ran in the box's own git. So an agent could stack any commits on an
+   approved PR and have them signed and pushed in a loop. Now the Mac records the merge run it
+   starts, keyed by ticket and PR head, under `~/.local/state/sand/merges/`. Each head gets one
+   attempt. The push goes through `sand sign --merge-of <PR head>`, which refuses unless the tip is
+   one merge commit whose first parent is that head and whose second holds the Mac's own fetch of
+   the base. `merge-run.md` is for the run board only.
+4. **A merge that fails is reported once.** The operator decides, and a new PR head after that
    gets a merge of its own.
 
 ## Consequences
