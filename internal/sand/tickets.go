@@ -180,23 +180,49 @@ type assignmentRecord struct {
 	CreatedAt  string `yaml:"created_at"`
 }
 
-// liveAssignments is every ticket key on the box that is not withdrawn, with its agent. A key
-// or a name in here is taken.
-func liveAssignments(cfg Config, repo Target) (map[string]string, error) {
+// boxAssignment is what the box's tickets/ says about one key.
+type boxAssignment struct {
+	agent, branch, worktree string
+	withdrawn               bool
+}
+
+// boxAssignments is every ticket key on the box with an assignment, withdrawn or not.
+func boxAssignments(cfg Config, repo Target) (map[string]boxAssignment, error) {
 	dir := path.Join(cfg.RemoteDir, segment(repo.Owner), segment(repo.Repo), "tickets")
+	// Fields from the front matter only: a description can have an "agent:" line too.
+	field := func(name string) string {
+		return `"$(sed -n '2,/^---$/s/^` + name + `: //p' "$k/ticket.md")"`
+	}
 	remote := "cd " + remoteQuote(dir) + " 2>/dev/null || exit 0; for d in */; do k=${d%/}; " +
-		`[ -e "$k/withdrawn.md" ] && continue; [ -e "$k/ticket.md" ] || continue; ` +
-		// The agent from the front matter only: a description can have an "agent:" line too.
-		`printf '%s\t%s\n' "$k" "$(sed -n '2,/^---$/s/^agent: //p' "$k/ticket.md")"; done`
+		`[ -e "$k/ticket.md" ] || continue; w=0; [ -e "$k/withdrawn.md" ] && w=1; ` +
+		`printf '%s\t%s\t%s\t%s\t%s\n' "$k" "$w" ` + field("agent") + " " + field("branch") + " " + field("worktree") + "; done"
 	out, err := exec.Command(sshBin(), cfg.Host, remote).Output()
 	if err != nil {
 		return nil, fmt.Errorf("listing the assignments on %s: %w", cfg.Host, err)
 	}
-	live := map[string]string{}
-	for l := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+	all := map[string]boxAssignment{}
+	// Newlines only: a record whose last fields are empty ends in tabs, and TrimSpace takes them.
+	for l := range strings.SplitSeq(strings.TrimRight(string(out), "\n"), "\n") {
+		f := strings.Split(l, "\t")
 		// A directory not named for a key is not an assignment, whatever is in it.
-		if k, a, ok := strings.Cut(l, "\t"); ok && ticketKeyRe.MatchString(k) {
-			live[k] = a
+		if len(f) == 5 && ticketKeyRe.MatchString(f[0]) {
+			all[f[0]] = boxAssignment{withdrawn: f[1] == "1", agent: f[2], branch: f[3], worktree: f[4]}
+		}
+	}
+	return all, nil
+}
+
+// liveAssignments is every ticket key on the box that is not withdrawn, with its agent. A key
+// or a name in here is taken.
+func liveAssignments(cfg Config, repo Target) (map[string]string, error) {
+	all, err := boxAssignments(cfg, repo)
+	if err != nil {
+		return nil, err
+	}
+	live := map[string]string{}
+	for k, a := range all {
+		if !a.withdrawn {
+			live[k] = a.agent
 		}
 	}
 	return live, nil
@@ -268,13 +294,15 @@ func runNew(args []string, in io.Reader) error {
 // assignTickets gives every ticket not already assigned its assignment, then starts every one's
 // agent at once.
 func assignTickets(cfg Config, repo Target, tickets []Ticket) error {
-	live, err := liveAssignments(cfg, repo)
+	all, err := boxAssignments(cfg, repo)
 	if err != nil {
 		return err
 	}
-	taken := map[string]bool{}
-	for _, a := range live {
-		taken[a] = true
+	live, taken := map[string]string{}, map[string]bool{}
+	for k, a := range all {
+		if !a.withdrawn {
+			live[k], taken[a.agent] = a.agent, true
+		}
 	}
 	repoDir := cmp.Or(flagRepoDir, checkoutDir(repo))
 	if !flagDryRun {
@@ -291,6 +319,15 @@ func assignTickets(cfg Config, repo Target, tickets []Ticket) error {
 		fmt.Printf("\n== %s %s\n", t.Key, t.Summary)
 		if agent, ok := live[t.Key]; ok {
 			o.add(label, fmt.Errorf("%w: already assigned to %s", errNothingToDo, agent))
+			continue
+		}
+		// Its worktree, branch and directory outlive the withdrawal, and may hold work worth
+		// keeping, so clearing them is the operator's call, not this command's.
+		if a, ok := all[t.Key]; ok && a.withdrawn {
+			o.add(label, fmt.Errorf("%s was withdrawn, and its worktree, branch and ticket directory are still on %s. "+
+				"To assign it again, clear them there first, which deletes %s's work:\n"+
+				"  git -C %s worktree remove --force %s\n  git -C %s branch -D %s\n  rm -r %s",
+				t.Key, cfg.Host, a.agent, repoDir, a.worktree, repoDir, a.branch, repo.ticketPath(cfg.RemoteDir, t.Key)))
 			continue
 		}
 		name, err := freeName(taken)

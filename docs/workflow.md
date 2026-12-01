@@ -171,6 +171,11 @@ opens each as a draft PR. The model and its decisions: `docs/specs/tickets.md`, 
 - **A CSV's tickets are listed and asked about before anything is assigned.** A CSV can come
   from the box's inbox, which any agent there can write, and every ticket becomes an agent's
   prompt. A ticket typed at the prompt is not asked about: the operator just wrote it.
+- **A withdrawn key is refused, not reassigned.** Its worktree, branch and `tickets/<key>/` stay on
+  the box after the withdrawal, and may hold work worth keeping. Assigning over them would fail at
+  the worktree, or leave the new `ticket.md` beside the old `withdrawn.md`, a fresh assignment that
+  reads as withdrawn. The refusal prints the commands that clear all three, which deletes that
+  agent's work.
 - **A ticket's PR ends with `Fixes <jira_url>/browse/<key>`**, added by `up` when it opens the PR
   rather than by the agent (`docs/config.md`).
 - **A key already assigned is skipped**, and so is its agent's name. A ticket is assigned while

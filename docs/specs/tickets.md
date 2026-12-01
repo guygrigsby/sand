@@ -347,7 +347,9 @@ A CSV the operator declines moves to `inbox/rejected/F`, with `declined by the o
 
 - Does an agent outlive its assignment? The model keeps the name on the assignment. An agent with
   its own history would be a second aggregate.
-- What does withdrawal do to the worktree and the branch: remove both, keep both, or ask?
+- What should withdrawal do to the worktree and the branch? Today both stay, since they may hold
+  work worth keeping. So `sand new` refuses a withdrawn key and prints the three commands that
+  clear it. The run board writes `withdrawn.md` after stopping the unit.
 - What ends an assignment after its PR merges: a withdrawal, or a new fact of its own?
 - The concurrency cap on the box, and whether a queued assignment starts when a run ends.
 - Which Jira CSV columns are required. Assumed `Issue key`, `Summary`, `Description`, matched by

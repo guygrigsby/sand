@@ -349,3 +349,42 @@ func TestNewFromInboxRefusesASymlinkedInbox(t *testing.T) {
 		t.Fatalf("want a symlink refusal, got %v", err)
 	}
 }
+
+// A withdrawn ticket's worktree, branch and directory are still on the box, and assigning it
+// again over them would fail at the worktree, or leave the new ticket.md beside the old
+// withdrawn.md. So it is refused, naming what to clear, and nothing is touched.
+func TestNewRefusesAWithdrawnKeyUntilItIsCleared(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, _ := harness(t)
+	boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	tdir := filepath.Join(base, "o", "r", "tickets", "PLAT-5")
+	if err := os.MkdirAll(tdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"ticket.md":    "---\nkey: PLAT-5\nagent: djinn\nbranch: kim/PLAT-5-old\nworktree: /box/r-worktrees/PLAT-5\n---\n",
+		"withdrawn.md": "---\nreason: wrong ticket\nwithdrawn_at: 2026-11-30T10:00:00Z\n---\n",
+	} {
+		if err := os.WriteFile(filepath.Join(tdir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := newCmd()
+	flagAgent = "true"
+	out := captureStdout(t)
+	err := runNew(nil, strings.NewReader("PLAT-5\nAgain\n"))
+	_ = cmd
+	printed := out()
+	if err == nil {
+		t.Errorf("assigned a withdrawn key again\n%s", printed)
+	}
+	for _, want := range []string{"PLAT-5 was withdrawn", "kim/PLAT-5-old", "/box/r-worktrees/PLAT-5"} {
+		if !strings.Contains(printed, want) {
+			t.Errorf("summary missing %q:\n%s", want, printed)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(tdir, "withdrawn.md")); err != nil {
+		t.Error("the withdrawal went missing")
+	}
+}
