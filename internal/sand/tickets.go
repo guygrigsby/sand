@@ -207,7 +207,7 @@ type assignmentRecord struct {
 // boxAssignment is what the box's tickets/ says about one key.
 type boxAssignment struct {
 	agent, branch, worktree string
-	withdrawn               bool
+	withdrawn, merged       bool
 }
 
 // boxAssignments is every ticket key on the box with an assignment, withdrawn or not.
@@ -218,8 +218,8 @@ func boxAssignments(cfg Config, repo Target) (map[string]boxAssignment, error) {
 		return `"$(sed -n '2,/^---$/s/^` + name + `: //p' "$k/ticket.md")"`
 	}
 	remote := "cd " + remoteQuote(dir) + " 2>/dev/null || exit 0; for d in */; do k=${d%/}; " +
-		`[ -e "$k/ticket.md" ] || continue; w=0; [ -e "$k/withdrawn.md" ] && w=1; ` +
-		`printf '%s\t%s\t%s\t%s\t%s\n' "$k" "$w" ` + field("agent") + " " + field("branch") + " " + field("worktree") + "; done"
+		`[ -e "$k/ticket.md" ] || continue; w=0; [ -e "$k/withdrawn.md" ] && w=1; m=0; [ -e "$k/merged.md" ] && m=1; ` +
+		`printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$k" "$w" "$m" ` + field("agent") + " " + field("branch") + " " + field("worktree") + "; done"
 	out, err := exec.Command(sshBin(), cfg.Host, remote).Output()
 	if err != nil {
 		return nil, fmt.Errorf("listing the assignments on %s: %w", cfg.Host, err)
@@ -229,15 +229,15 @@ func boxAssignments(cfg Config, repo Target) (map[string]boxAssignment, error) {
 	for l := range strings.SplitSeq(strings.TrimRight(string(out), "\n"), "\n") {
 		f := strings.Split(l, "\t")
 		// A directory not named for a key is not an assignment, whatever is in it.
-		if len(f) == 5 && ticketKeyRe.MatchString(f[0]) {
-			all[f[0]] = boxAssignment{withdrawn: f[1] == "1", agent: f[2], branch: f[3], worktree: f[4]}
+		if len(f) == 6 && ticketKeyRe.MatchString(f[0]) {
+			all[f[0]] = boxAssignment{withdrawn: f[1] == "1", merged: f[2] == "1", agent: f[3], branch: f[4], worktree: f[5]}
 		}
 	}
 	return all, nil
 }
 
-// liveAssignments is every ticket key on the box that is not withdrawn, with its agent. A key
-// or a name in here is taken.
+// liveAssignments is every ticket key on the box that is neither withdrawn nor merged, with its
+// agent. A key or a name in here is taken.
 func liveAssignments(cfg Config, repo Target) (map[string]string, error) {
 	all, err := boxAssignments(cfg, repo)
 	if err != nil {
@@ -245,7 +245,7 @@ func liveAssignments(cfg Config, repo Target) (map[string]string, error) {
 	}
 	live := map[string]string{}
 	for k, a := range all {
-		if !a.withdrawn {
+		if !a.withdrawn && !a.merged {
 			live[k] = a.agent
 		}
 	}
@@ -309,7 +309,7 @@ func assignTickets(cfg Config, repo Target, tickets []Ticket, tiers map[string]t
 	}
 	live, taken := map[string]string{}, map[string]bool{}
 	for k, a := range all {
-		if !a.withdrawn {
+		if !a.withdrawn && !a.merged {
 			live[k], taken[a.agent] = a.agent, true
 		}
 	}
@@ -337,6 +337,12 @@ func assignTickets(cfg Config, repo Target, tickets []Ticket, tiers map[string]t
 				"To assign it again, clear them there first, which deletes %s's work:\n"+
 				"  git -C %s worktree remove --force %s\n  git -C %s branch -D %s\n  rm -r %s",
 				t.Key, cfg.Host, a.agent, repoDir, a.worktree, repoDir, a.branch, repo.ticketPath(cfg.RemoteDir, t.Key)))
+			continue
+		}
+		// Its worktree and branch are gone with the merge, but its directory records the PR.
+		if a, ok := all[t.Key]; ok && a.merged {
+			o.add(label, fmt.Errorf("%s was merged. To assign it again, remove its record on %s first:\n  rm -r %s",
+				t.Key, cfg.Host, repo.ticketPath(cfg.RemoteDir, t.Key)))
 			continue
 		}
 		// Asked now, not when the PR opens an hour of agent work later.

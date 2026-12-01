@@ -104,7 +104,10 @@ teammate would, and your session resumes with those. For each finding, fix it wi
 test that fails first, or say why not, and add a short paragraph to `pr-description.md` saying
 what was found. In a Go repo, end every pass with `go fix ./...` and commit what it rewrites. Add no Jira or Fixes line: `sand up` ends the body with `Fixes <the ticket's Jira
 link>` and opens it as a draft PR. If the
-ticket cannot be done as written, write no PR description and say why.
+ticket cannot be done as written, write no PR description and say why. Once the PR merges, the
+Mac removes your worktree and branch, if they hold nothing GitHub lacks, and writes `merged.md`:
+commit everything worth keeping before your turn ends, because a later commit keeps the
+worktree for the operator to sort out.
 
 A branch made by hand as `<prefix>/<n>-<title>` for a GitHub issue keeps its files in
 `~/.sand/<owner>/<repo>/issue-<n>/`. Before handing that work back, write a concise PR body to

@@ -192,6 +192,14 @@ opens each as a draft PR. The model and its decisions: `docs/specs/tickets.md`, 
   the worktree, or leave the new `ticket.md` beside the old `withdrawn.md`, a fresh assignment that
   reads as withdrawn. The refusal prints the commands that clear all three, which deletes that
   agent's work.
+- **A merged ticket's worktree and branch are removed, from the Mac.** The box cannot see a merge:
+  it has no `gh`, and a squash leaves nothing in its git. So `cleanMerged` asks GitHub for each
+  live assignment's merged PR, by its branch, and removes the worktree and branch only when the
+  PR's head is the box's branch head and git finds the tree clean, all in one box line under the
+  worktree's lock, so no agent is in it. Then `merged.md` records the PR, the head and when, and
+  the agent is free. Anything only the box has, uncommitted changes or commits after the PR's
+  head, keeps everything and is reported instead: the operator decides what that work is. A
+  merged key is refused by `new` until its directory is removed, as a withdrawn one is.
 - **A ticket's PR ends with `Fixes <jira_url>/browse/<key>`**, added by `up` when it opens the PR
   rather than by the agent (`docs/config.md`).
 - **A task's key is a bare number**, for one-off work written on the run board with no Jira issue.
