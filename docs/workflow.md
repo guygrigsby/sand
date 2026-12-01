@@ -174,6 +174,13 @@ opens each as a draft PR. The model and its decisions: `docs/specs/tickets.md`, 
   repo or inbox directory is skipped with a warning, so one upload cannot start agents in another
   repo's checkout, and one bad directory does not stop the other repos.
   `docs/specs/tickets.md` has the layout the page writes.
+- **Triage proposes each ticket's model before you are asked.** A Haiku pass per ticket, all at
+  once and with every tool off, answers `opus`, `sonnet` or `haiku` and a reason. The
+  confirmation shows them, and `y <key>=<tier>` overrides one. A ticket goes to the first free
+  agent of its tier. The roster is twelve agents, four per tier, each bound to its tier for every
+  run (`roster.go`, ADR 0002), so a full tier fails that ticket and says so. Triage that fails
+  falls back to `sonnet` rather than refusing the ticket. A typed ticket's description ends at a
+  line holding only a dot, so the confirmation can still be read after it.
 - **A CSV's tickets are listed and asked about before anything is assigned.** A CSV can come
   from the box's inbox, which any agent there can write, and every ticket becomes an agent's
   prompt. A ticket typed at the prompt is not asked about: the operator just wrote it.

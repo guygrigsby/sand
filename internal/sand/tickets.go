@@ -95,8 +95,7 @@ func ParseTicketsCSV(r io.Reader) ([]Ticket, error) {
 	}
 }
 
-// promptTicket reads one ticket at the terminal: key, summary, then the description until
-// end of input, because a pasted description has blank lines of its own.
+// promptTicket reads one ticket at the terminal: key, summary, then the description.
 func promptTicket(in *bufio.Reader, out io.Writer) (Ticket, error) {
 	line := func(q string) (string, error) {
 		fmt.Fprint(out, q)
@@ -114,21 +113,21 @@ func promptTicket(in *bufio.Reader, out io.Writer) (Ticket, error) {
 	if err != nil {
 		return Ticket{}, fmt.Errorf("no summary given: %w", err)
 	}
-	fmt.Fprintln(out, "Description (paste it, then Ctrl-D on a line of its own):")
-	desc, err := io.ReadAll(in)
-	if err != nil {
-		return Ticket{}, err
+	// A lone dot ends it, as in mail: a pasted description has blank lines of its own, and
+	// the confirmation still has to be read after it.
+	fmt.Fprintln(out, "Description (paste it, then a line holding only a dot, or Ctrl-D):")
+	var desc strings.Builder
+	for {
+		l, err := in.ReadString('\n')
+		if strings.TrimRight(l, "\r\n") == "." {
+			break
+		}
+		desc.WriteString(l)
+		if err != nil {
+			break
+		}
 	}
-	return ParseTicket(strings.ToUpper(key), summary, string(desc), "paste")
-}
-
-// agentNames are the names assignments take, the first free one each time: the peoples and
-// creatures of the Daevabad books, the run board's theme, from the author's glossary and the
-// named ifrit and marid. Lowercase letters only, so a name is safe anywhere it lands: a unit, a
-// prefix, a prompt. Nineteen names is nineteen live assignments.
-var agentNames = []string{
-	"djinn", "ifrit", "marid", "daeva", "peri", "shedu", "simurgh", "karkadann", "zahhak", "rukh",
-	"ghoul", "nasnas", "ishta", "aeshma", "vizaresh", "qandisha", "sakhr", "sobek", "tiamat",
+	return ParseTicket(strings.ToUpper(key), summary, desc.String(), "paste")
 }
 
 // ticketBranch is the branch an assignment works on: the prefix, the key, then the summary.
@@ -175,6 +174,8 @@ type assignmentRecord struct {
 	Summary    string `yaml:"summary"`
 	Source     string `yaml:"source"`
 	Agent      string `yaml:"agent"`
+	Tier       Tier   `yaml:"tier"`
+	TierReason string `yaml:"tier_reason"`
 	Branch     string `yaml:"branch"`
 	Worktree   string `yaml:"worktree"`
 	Base       string `yaml:"base"`
@@ -230,15 +231,6 @@ func liveAssignments(cfg Config, repo Target) (map[string]string, error) {
 	return live, nil
 }
 
-func freeName(taken map[string]bool) (string, error) {
-	for _, n := range agentNames {
-		if !taken[n] {
-			return n, nil
-		}
-	}
-	return "", fmt.Errorf("all %d agent names are taken; withdraw an assignment first", len(agentNames))
-}
-
 // runNew turns tickets into assignments and starts every one's agent at once: from a CSV, from
 // the box's inbox, or one typed at the prompt.
 func runNew(args []string, in io.Reader) error {
@@ -274,15 +266,7 @@ func runNew(args []string, in io.Reader) error {
 		if tickets, err = ParseTicketsCSV(f); err != nil {
 			return fmt.Errorf("%s: %w", args[0], err)
 		}
-		// A CSV can come from the box's inbox, which any agent there can write, and every ticket
-		// in it becomes a prompt. So the operator sees them all and says yes first.
 		fmt.Printf("%s has %d ticket(s):\n", args[0], len(tickets))
-		for _, t := range tickets {
-			fmt.Printf("  %s  %s\n", t.Key, t.Summary)
-		}
-		if !flagDryRun && !confirm(answers, os.Stdout, "Assign them and start their agents?") {
-			return nil
-		}
 	} else {
 		t, err := promptTicket(answers, os.Stdout)
 		if err != nil {
@@ -290,12 +274,18 @@ func runNew(args []string, in io.Reader) error {
 		}
 		tickets = []Ticket{t}
 	}
-	return assignTickets(cfg, repo, tickets)
+	// A CSV can come from the box's inbox, which any agent there can write, and every ticket
+	// becomes a prompt. So the operator sees them all, with triage's tiers, and says yes first.
+	tiers := confirmTickets(cfg, tickets, answers, os.Stdout)
+	if tiers == nil {
+		return nil
+	}
+	return assignTickets(cfg, repo, tickets, tiers)
 }
 
 // assignTickets gives every ticket not already assigned its assignment, then starts every one's
 // agent at once.
-func assignTickets(cfg Config, repo Target, tickets []Ticket) error {
+func assignTickets(cfg Config, repo Target, tickets []Ticket, tiers map[string]triaged) error {
 	all, err := boxAssignments(cfg, repo)
 	if err != nil {
 		return err
@@ -332,12 +322,17 @@ func assignTickets(cfg Config, repo Target, tickets []Ticket) error {
 				t.Key, cfg.Host, a.agent, repoDir, a.worktree, repoDir, a.branch, repo.ticketPath(cfg.RemoteDir, t.Key)))
 			continue
 		}
-		name, err := freeName(taken)
+		tier, ok := tiers[t.Key]
+		if !ok {
+			tier = triaged{tierSonnet, "no triage; sonnet by default"}
+		}
+		agent, err := freeAgent(tier.tier, taken)
 		if err != nil {
 			o.add(label, err)
 			continue
 		}
-		job, err := assign(cfg, repo, repoDir, t, name)
+		name := agent.Name
+		job, err := assign(cfg, repo, repoDir, t, agent, tier)
 		if err != nil {
 			o.add(label, err)
 			continue
@@ -357,7 +352,8 @@ func assignTickets(cfg Config, repo Target, tickets []Ticket) error {
 // assign makes one ticket's assignment on the box: the worktree on its own branch from a fresh
 // base, then ticket.md, and readies its work agent. The worktree path is absolute because git
 // records it as given, and the agent lock is named from what git records.
-func assign(cfg Config, repo Target, repoDir string, t Ticket, agent string) (*agentJob, error) {
+func assign(cfg Config, repo Target, repoDir string, t Ticket, a rosterAgent, tier triaged) (*agentJob, error) {
+	agent := a.Name
 	branch := ticketBranch(cfg.BranchPrefix, t)
 	base := flagRemote + "/" + flagBase
 	dir := repo.ticketPath(cfg.RemoteDir, t.Key)
@@ -381,7 +377,7 @@ func assign(cfg Config, repo Target, repoDir string, t Ticket, agent string) (*a
 	worktree, baseCommit, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
 
 	fm, err := yaml.Marshal(assignmentRecord{
-		Key: t.Key, Summary: t.Summary, Source: t.Source, Agent: agent, Branch: branch,
+		Key: t.Key, Summary: t.Summary, Source: t.Source, Agent: agent, Tier: a.Tier, TierReason: tier.reason, Branch: branch,
 		Worktree: worktree, Base: base, BaseCommit: baseCommit, CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	})
 	if err != nil {
@@ -402,7 +398,10 @@ func assign(cfg Config, repo Target, repoDir string, t Ticket, agent string) (*a
 
 	target := repo
 	target.Branch = branch
-	run, err := agentRun(cfg, target, boxCheckout{dir: worktree, linked: true}, "work", workPrompt(t, agent, branch, dir))
+	// Every run of an agent uses its tier, whatever harness and model the config names for pulls.
+	runCfg := cfg
+	runCfg.Harness, runCfg.Model = "claude", string(a.Tier)
+	run, err := agentRun(runCfg, target, boxCheckout{dir: worktree, linked: true}, "work", workPrompt(t, agent, branch, dir))
 	if err != nil {
 		return nil, err
 	}
@@ -524,6 +523,7 @@ func takeInbox(cfg Config, repo Target, listed []string, answers *bufio.Reader) 
 
 	var tickets []Ticket
 	var confirmed []string
+	tiers := map[string]triaged{}
 	for _, f := range taken {
 		src := f + ".taking"
 		if flagDryRun && slices.Contains(waiting, f) {
@@ -542,23 +542,22 @@ func takeInbox(cfg Config, repo Target, listed []string, answers *bufio.Reader) 
 			}
 			continue
 		}
-		for _, t := range ts {
-			fmt.Printf("  %s  %s\n", t.Key, t.Summary)
-		}
+		got := confirmTickets(cfg, ts, answers, os.Stdout)
 		if flagDryRun {
 			continue
 		}
-		if !confirm(answers, os.Stdout, fmt.Sprintf("Assign these %d ticket(s) and start their agents?", len(ts))) {
+		if got == nil {
 			moveInbox(cfg, inbox, f, "rejected", "declined by the operator")
 			continue
 		}
+		maps.Copy(tiers, got)
 		tickets = append(tickets, ts...)
 		confirmed = append(confirmed, f)
 	}
 	if len(tickets) == 0 {
 		return nil
 	}
-	err := assignTickets(cfg, repo, tickets)
+	err := assignTickets(cfg, repo, tickets, tiers)
 	for _, f := range confirmed {
 		moveInbox(cfg, inbox, f, "done", "")
 	}

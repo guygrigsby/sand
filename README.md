@@ -94,7 +94,8 @@ Give Jira tickets to agents from the Mac:
     sand new --inbox              # every repo's CSVs uploaded from the run board, from anywhere
     sand new                      # one ticket, typed or pasted at the prompt
 
-Each ticket gets a worktree on the box at `~/projects/<repo>-worktrees/<key>`, a branch
+Before you are asked, a quick Haiku pass proposes each ticket's model (`opus`, `sonnet` or
+`haiku`) with a reason; answer `y <key>=<tier>` to change one. Each ticket gets a worktree on the box at `~/projects/<repo>-worktrees/<key>`, a branch
 `<you>/<key>-<summary>`, a `tickets/<key>/ticket.md` and an agent named after one of the
 creatures of Daevabad (djinn, ifrit, marid). A CSV lists its tickets and asks before
 anything starts. Every agent starts at once and keeps going if you close the session. When one finishes

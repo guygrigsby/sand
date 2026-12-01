@@ -2,6 +2,7 @@ package sand
 
 import (
 	"bufio"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -36,6 +37,18 @@ func TestParseTicketsCSVNamesTheBadRow(t *testing.T) {
 		if _, err := ParseTicketsCSV(strings.NewReader(in)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: want %q, got %v", in, want, err)
 		}
+	}
+}
+
+// A lone dot ends the description, so the confirmation can still be read after it.
+func TestPromptTicketStopsAtALoneDot(t *testing.T) {
+	in := bufio.NewReader(strings.NewReader("PLAT-8\nThing\nBody.\n\nMore.\n.\ny\n"))
+	got, err := promptTicket(in, io.Discard)
+	if err != nil || got.Description != "Body.\n\nMore." {
+		t.Fatalf("%q %v", got.Description, err)
+	}
+	if rest, _ := in.ReadString('\n'); rest != "y\n" {
+		t.Errorf("read past the dot: left %q", rest)
 	}
 }
 
@@ -101,8 +114,8 @@ echo "Jira: body" > "$d/pr-description.md"
 		t.Errorf("agents ran in %v", got)
 	}
 	for key, want := range map[string][]string{
-		"PLAT-1": {"agent: ifrit", "branch: kim/PLAT-1-fix-the-leak", "worktree: " + wt("PLAT-1"), "It leaks."},
-		"PLAT-2": {"agent: marid", "branch: kim/PLAT-2-add-a-flag", "Needs --x."},
+		"PLAT-1": {"agent: shedu", "branch: kim/PLAT-1-fix-the-leak", "worktree: " + wt("PLAT-1"), "It leaks."},
+		"PLAT-2": {"agent: simurgh", "branch: kim/PLAT-2-add-a-flag", "Needs --x."},
 	} {
 		rec := read(t, filepath.Join(base, "o", "r", "tickets", key, "ticket.md"))
 		for _, w := range want {
@@ -117,7 +130,7 @@ echo "Jira: body" > "$d/pr-description.md"
 	if mustRun(t, box, "git", "branch", "--show-current") != "feature" {
 		t.Error("new moved the box's primary checkout")
 	}
-	for _, w := range []string{"nothing  PLAT-9: already assigned to djinn", "ok       ifrit PLAT-1", "ok       marid PLAT-2", "[ifrit PLAT-1]"} {
+	for _, w := range []string{"nothing  PLAT-9: already assigned to djinn", "ok       shedu PLAT-1", "ok       simurgh PLAT-2", "[shedu PLAT-1]"} {
 		if !strings.Contains(printed, w) {
 			t.Errorf("output missing %q:\n%s", w, printed)
 		}
@@ -215,7 +228,7 @@ func TestNewRecordsTheWorktreePathPastGitWarnings(t *testing.T) {
 	cmd := newCmd()
 	flagAgent = "true"
 	captureStdout(t)
-	_ = runNew(nil, strings.NewReader("PLAT-3\nA thing\n"))
+	_ = runNew(nil, strings.NewReader("PLAT-3\nA thing\n.\ny\n"))
 	_ = cmd
 	want := filepath.Join(os.Getenv("HOME"), "projects", "r-worktrees", "PLAT-3")
 	if rec := read(t, filepath.Join(base, "o", "r", "tickets", "PLAT-3", "ticket.md")); !strings.Contains(rec, "worktree: "+want+"\n") {
@@ -415,7 +428,7 @@ func TestNewRefusesAWithdrawnKeyUntilItIsCleared(t *testing.T) {
 	cmd := newCmd()
 	flagAgent = "true"
 	out := captureStdout(t)
-	err := runNew(nil, strings.NewReader("PLAT-5\nAgain\n"))
+	err := runNew(nil, strings.NewReader("PLAT-5\nAgain\n.\ny\n"))
 	_ = cmd
 	printed := out()
 	if err == nil {
@@ -481,5 +494,110 @@ func TestNewFromInboxClaimsAFileBeforeReadingIt(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(inbox, p)); err == nil {
 			t.Errorf("%s is still in the inbox", p)
 		}
+	}
+}
+
+func TestParseTriageReadsOneTierAndItsReason(t *testing.T) {
+	for in, want := range map[string]triaged{
+		"haiku: rename one flag\n":                 {tierHaiku, "rename one flag"},
+		"  Opus — needs a design call\nmore words": {tierOpus, "needs a design call"},
+		"sonnet - scoped change with tests":        {tierSonnet, "scoped change with tests"},
+	} {
+		if got := parseTriage(in); got != want {
+			t.Errorf("parseTriage(%q) = %+v, want %+v", in, got, want)
+		}
+	}
+	if got := parseTriage("I think this needs gpt-9"); got.tier != tierSonnet || !strings.Contains(got.reason, "no tier") {
+		t.Errorf("an answer naming no tier should fall back to sonnet and say so, got %+v", got)
+	}
+}
+
+func TestParseAssignAnswerTakesOverrides(t *testing.T) {
+	keys := []string{"PLAT-1", "PLAT-2"}
+	yes, over, err := parseAssignAnswer("y PLAT-2=opus", keys)
+	if err != nil || !yes || over["PLAT-2"] != tierOpus || len(over) != 1 {
+		t.Errorf("got %v %v %v", yes, over, err)
+	}
+	for _, bad := range []string{"y PLAT-9=opus", "y PLAT-1=gpt", "y PLAT-1"} {
+		if _, _, err := parseAssignAnswer(bad, keys); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	if yes, _, _ := parseAssignAnswer("n", keys); yes {
+		t.Error("n read as yes")
+	}
+}
+
+// fakeTriage answers every ticket with the same tier, the way a Haiku pass would.
+func fakeTriage(t *testing.T, answer string) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "triage")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\necho '"+answer+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	saved := triageCommand
+	triageCommand = []string{p}
+	t.Cleanup(func() { triageCommand = saved })
+}
+
+// Triage picks the tier, the first free agent of that tier gets the ticket, and an override at
+// the confirmation wins over triage.
+func TestNewGivesEachTicketAnAgentOfItsTier(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, _ := harness(t)
+	boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	fakeTriage(t, "haiku: a one-line change")
+	csvFile := filepath.Join(t.TempDir(), "t.csv")
+	if err := os.WriteFile(csvFile, []byte("Issue key,Summary\nPLAT-1,One\nPLAT-2,Two\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newCmd()
+	flagAgent = "true"
+	out := captureStdout(t)
+	if err := runNew([]string{csvFile}, strings.NewReader("y PLAT-2=opus\n")); err != nil {
+		t.Fatalf("new: %v\n%s", err, out())
+	}
+	_ = cmd
+	printed := out()
+	if !strings.Contains(printed, "PLAT-1  One  → haiku: a one-line change") {
+		t.Errorf("the confirmation does not show triage's tier and reason:\n%s", printed)
+	}
+	for key, want := range map[string][]string{
+		"PLAT-1": {"agent: rukh", "tier: haiku", "tier_reason: a one-line change"},
+		"PLAT-2": {"agent: marid", "tier: opus", "tier_reason: operator"},
+	} {
+		rec := read(t, filepath.Join(base, "o", "r", "tickets", key, "ticket.md"))
+		for _, w := range want {
+			if !strings.Contains(rec, w) {
+				t.Errorf("%s ticket.md missing %q:\n%s", key, w, rec)
+			}
+		}
+	}
+}
+
+// Four agents per tier: a fifth ticket for a full tier fails, saying how to free one.
+func TestNewFailsATicketWhoseTierIsFull(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, _ := harness(t)
+	boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	fakeTriage(t, "haiku: small")
+	for i, name := range []string{"rukh", "karkadann", "ghoul", "nasnas"} {
+		d := filepath.Join(base, "o", "r", "tickets", fmt.Sprintf("BUSY-%d", i+1))
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, "ticket.md"), []byte("---\nagent: "+name+"\n---\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := newCmd()
+	flagAgent = "true"
+	out := captureStdout(t)
+	err := runNew(nil, strings.NewReader("PLAT-1\nSmall thing\n.\ny\n"))
+	_ = cmd
+	if printed := out(); err == nil || !strings.Contains(printed, "all 4 haiku agents are busy") {
+		t.Errorf("want a full-tier failure, got %v\n%s", err, printed)
 	}
 }

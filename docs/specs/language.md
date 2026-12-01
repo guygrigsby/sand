@@ -7,7 +7,13 @@
 | Ticket | A Jira issue as sand received it: its key, summary and description. Sand never changes it. | Sand |
 | Ticket key | The Jira key, `PLAT-123`. Names the ticket's directory and its branch. | Sand |
 | Assignment | One ticket that one agent works, in one worktree on one branch, until it is withdrawn. | Sand |
-| Agent | The named worker on an assignment, a creature of Daevabad (`djinn`, `ifrit`, `marid`). The name is how the operator and the orchestrator address it. | Sand |
+| Agent | A named worker from the roster, a creature of Daevabad (`marid`, `djinn`, `rukh`), bound to one tier. It outlives its assignments. The name is how the operator, the orchestrator and other agents address it. | Sand |
+| Roster | The twelve agents, four per tier. A fixed list in sand. | Sand |
+| Tier | The Claude model an agent runs: `opus`, `sonnet` or `haiku`, each an alias for that model's latest release. | Sand |
+| Triage | The Haiku pass at intake that proposes a ticket's tier, with a one-line reason. | Sand |
+| Help request | One agent's question to another agent, or to a tier, as `help/<id>/request.md`. | Sand |
+| Helper | The agent answering a help request, read-only, in the requester's worktree. | Sand |
+| Audit | The GLM-5.3 pass over a finished branch, written to `tickets/<key>/audit.md`. | Sand |
 | Run | One harness process the box supervises for an assignment: the first work, a review round, a CI round or a description. | Sand |
 | Run end | The fact that a run stopped, and how: finished, failed, stopped or lost. | Sand |
 | Harness | The agent CLI a run starts: `claude` or `pi`. | Sand |
@@ -54,6 +60,7 @@ Inside Sand, groupings, one language throughout:
 | "draft" | GitHub: a PR in draft state | Code today: the title and body files (`prDraft`, `pr-draft/`) | The files are the PR description. "Draft" means only the GitHub state. Code renames when this lands. |
 | "issue" | GitHub issue (`sand new <n>`, `issue-<n>/`) | Jira ticket | A Jira one is a ticket. "Issue" keeps meaning GitHub's. |
 | "agent" | Code today: one harness process (`AgentRun`) | The named worker | The process is a run. The agent is the name on the assignment. |
+| "review" | A GitHub review and its threads (`comments pull`, `pr review`) | The GLM pass over a branch | The GLM pass is an audit. "Review" keeps meaning GitHub's. |
 
 ## Stored and derived
 
@@ -63,5 +70,4 @@ Inside Sand, groupings, one language throughout:
 
 ## Still open
 
-- Does an agent outlive its assignment, with its own history, or is the name only the assignment's label?
 - How many runs may go at once on the box before the rest queue?

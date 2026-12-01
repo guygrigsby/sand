@@ -38,7 +38,9 @@ Entity, aggregate root. One ticket that one agent works, in its own worktree on 
 | Field | Type | Meaning |
 |---|---|---|
 | `ticket` | `Ticket` | The ticket as received. Owned, immutable |
-| `agent` | string | The agent's name, a creature of Daevabad from a fixed list of nineteen, lowercase letters only (`djinn`, `ifrit`). Addresses the assignment for the operator and the orchestrator |
+| `agent` | string | The roster agent working it (`marid`). The first free agent of the assignment's tier |
+| `tier` | `Tier` | The model tier, from triage or the operator's override |
+| `tier_reason` | string | Triage's one-line reason, `operator` for an override, or why triage fell back to `sonnet` |
 | `branch` | string | `<branch_prefix>/<ticket-key>-<summary-slug>`, fixed at creation. Stored because the summary can change in Jira |
 | `worktree` | string | Absolute path of the assignment's linked worktree on the box |
 | `base` | string | The base ref the branch started from, `origin/main` |
@@ -100,6 +102,28 @@ with a publication is published and idle, and review and CI runs go on after it.
 | `PRDescription` | has-a (owned) | 1 to 0..1 |
 | `Publication` | has-a (owned) | 1 to 0..1 |
 | `Withdrawal` | has-a (owned) | 1 to 0..1 |
+
+## Agent
+
+Value object, one of the roster's twelve. It is fixed in sand, so it has no file. Its identity
+is its name.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name` | string | A creature of Daevabad, lowercase letters only |
+| `tier` | `Tier` | The model it runs, for every run of every assignment it works |
+
+An agent works at most one live assignment. It is free when no live assignment names it.
+
+## Tier
+
+Enumeration. A Claude model alias, resolved by the harness to that model's latest release.
+
+| Value | Means |
+|---|---|
+| `opus` | The strongest model, for tickets that need design judgement or broad changes |
+| `sonnet` | The default, for scoped changes with clear tests |
+| `haiku` | The cheapest, for small mechanical tickets |
 
 ## Ticket
 
@@ -351,8 +375,6 @@ A CSV the operator declines moves to `inbox/rejected/F`, with `declined by the o
 
 ## Open, not assumed
 
-- Does an agent outlive its assignment? The model keeps the name on the assignment. An agent with
-  its own history would be a second aggregate.
 - What should withdrawal do to the worktree and the branch? Today both stay, since they may hold
   work worth keeping. So `sand new` refuses a withdrawn key and prints the three commands that
   clear it. The run board writes `withdrawn.md` after stopping the unit.
