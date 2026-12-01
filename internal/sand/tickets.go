@@ -446,8 +446,9 @@ func workPrompt(t Ticket, agent, branch, dir string) string {
 			"%s/pr-title.txt and the PR body as GitHub Markdown to %s/pr-description.md. Add no Jira or "+
 			"Fixes line: sand adds the ticket's link (%s) itself. For both, use the voice skill's pr-description register when it is "+
 			"there (~/.claude/voice/rules.md, ~/.claude/voice/voice.md). If the ticket cannot be done "+
-			"as written, write no PR description and end by saying why. If you are stuck on a question "+
-			"another agent could answer, the sand skill's help section says how to ask one, in %s. "+
+			"as written, write no PR description and end by saying why. If you are stuck, or need a decision "+
+			"only the operator can make, ask through the sand skill's help section, in %s, rather than "+
+			"ending with a question nobody will read. "+
 			"Do not run sand or gh, or push.",
 		agent, t.Key, branch, dir, branch, branch, dir, dir, t.Key, path.Join(path.Dir(path.Dir(dir)), "help"))
 }
