@@ -716,7 +716,7 @@ func checkBoxCanReceive(o SignOpts) error {
 		return nil
 	}
 	where := o.BoxHost + ":" + o.BoxDir
-	out, err := exec.Command(sshBin(), o.BoxHost, fmt.Sprintf(boxReceiveProbe, remoteQuote(o.BoxDir))).Output()
+	out, err := remoteSh(o.BoxHost, fmt.Sprintf(boxReceiveProbe, remoteQuote(o.BoxDir))).Output()
 	if err != nil {
 		fmt.Fprintf(o.Out, "\nCould not ask %s whether it can take the rewrite: %v\n", where, err)
 		return nil
@@ -755,7 +755,7 @@ func checkBoxCanReceive(o SignOpts) error {
 		return nil
 	}
 	set := fmt.Sprintf("cd %s && git config receive.denyCurrentBranch updateInstead", remoteQuote(o.BoxDir))
-	if err := exec.Command(sshBin(), o.BoxHost, set).Run(); err != nil {
+	if err := remoteSh(o.BoxHost, set).Run(); err != nil {
 		return fmt.Errorf("%s has receive.denyCurrentBranch=%s, which refuses the push that hands the signed "+
 			"branch back, and setting it here failed: %w\n  %s", where, deny, err, fix)
 	}

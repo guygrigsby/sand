@@ -252,7 +252,7 @@ func draftPR(cfg Config, b boxBranch) (*agentJob, error) {
 		return nil, err
 	}
 	base := flagRemote + "/" + flagBase
-	out, err := exec.Command(sshBin(), cfg.Host, "cd -- "+remoteQuote(co.dir)+" && git rev-list --count "+
+	out, err := remoteSh(cfg.Host, "cd -- "+remoteQuote(co.dir)+" && git rev-list --count "+
 		remoteQuote(base)+"..HEAD").Output()
 	if err != nil {
 		return nil, fmt.Errorf("cannot count the commits %s:%s has over %s, so no draft was started: %v\n"+

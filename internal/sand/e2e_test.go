@@ -153,7 +153,7 @@ var pr42 = []string{"42"}
 // honest: whatever the real ssh would hand to a remote shell, this hands to a local one.
 const fakeSSH = `#!/bin/sh
 shift
-exec /bin/sh -c "$*"
+exec $(command -v zsh || echo /bin/sh) -c "$*"
 `
 
 const fixture = `{"data":{"repository":{"pullRequest":{

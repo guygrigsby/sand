@@ -112,7 +112,14 @@ func TestARunEndingWritesARunEndedEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(r.RunDir))))
-	files, _ := filepath.Glob(filepath.Join(base, "events", "*.json"))
+	// end.sh writes the event just after end.md, which is what RunAgent returns on.
+	var files []string
+	for range 100 {
+		if files, _ = filepath.Glob(filepath.Join(base, "events", "*.json")); len(files) > 0 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	if len(files) != 1 {
 		t.Fatalf("events: %v", files)
 	}

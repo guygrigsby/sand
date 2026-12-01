@@ -31,7 +31,7 @@ func lockRemote(cfg Config, co boxCheckout, repo string) (*remoteLock, error) {
 	remote := fmt.Sprintf("command -v flock >/dev/null 2>&1 || exit %d; mkdir -p %s && exec flock -n -E %d %s sh -c %s",
 		exitNoFlock, remoteQuote(path.Dir(lock)), exitLocked, remoteQuote(lock),
 		shellQuote("printf 'locked\\n'; cat >/dev/null"))
-	cmd := exec.Command(sshBin(), cfg.Host, remote)
+	cmd := remoteSh(cfg.Host, remote)
 	input, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -111,7 +111,15 @@ func boxShell(host, line string) *exec.Cmd {
 	if host == "" {
 		return exec.Command("sh", "-c", line)
 	}
-	return exec.Command(sshBin(), host, line)
+	return remoteSh(host, line)
+}
+
+// remoteSh runs one shell line on host over ssh, in sh. ssh hands a line to the login shell,
+// which on the box is zsh, and zsh fails a glob that matches nothing where sh passes it on:
+// `sand new --inbox` died on an inbox with no claimed files. Every line sand writes is sh.
+// sshOpts go to ssh itself, before the host.
+func remoteSh(host, line string, sshOpts ...string) *exec.Cmd {
+	return exec.Command(sshBin(), append(sshOpts, host, "sh -c "+shellQuote(line))...)
 }
 
 // boxDirty is the probe line that answers whether a push can land in the box's checkout:
@@ -187,7 +195,7 @@ func fetchDir(host, remoteDir string) (string, error) {
 	}
 
 	q := remoteQuote(remoteDir)
-	ssh := exec.Command(sshBin(), host, fmt.Sprintf("cd %s 2>/dev/null && tar czf - . || true", q))
+	ssh := remoteSh(host, fmt.Sprintf("cd %s 2>/dev/null && tar czf - . || true", q))
 	var archive, stderr bytes.Buffer
 	ssh.Stdout = &archive
 	ssh.Stderr = &stderr

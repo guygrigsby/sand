@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -35,7 +34,7 @@ func localBoxBinary(arch string) (string, error) {
 
 // boxArch is the box's architecture in Go's spelling.
 func boxArch(host string) (string, error) {
-	out, err := exec.Command(sshBin(), host, "uname -m").Output()
+	out, err := remoteSh(host, "uname -m").Output()
 	if err != nil {
 		return "", fmt.Errorf("asking %s its architecture: %w", host, err)
 	}
@@ -109,7 +108,7 @@ func installBoxBinary(cfg Config, out io.Writer) (bool, error) {
 	remote := fmt.Sprintf(`set -e; b="$HOME"/%s; mkdir -p "$(dirname "$b")"; cat > "$b.new"; `+
 		`n=$(wc -c < "$b.new" | tr -d ' '); [ "$n" -eq %d ] || { rm -f "$b.new"; echo "arrived as $n bytes of %d" >&2; exit 1; }; `+
 		`chmod +x "$b.new"; mv "$b.new" "$b"`, boxBinaryPath, len(body), len(body))
-	cmd := exec.Command(sshBin(), cfg.Host, remote)
+	cmd := remoteSh(cfg.Host, remote)
 	cmd.Stdin = bytes.NewReader(body)
 	if msg, err := cmd.CombinedOutput(); err != nil {
 		return false, fmt.Errorf("installing sand on %s: %w (%s)", cfg.Host, err, strings.TrimSpace(string(msg)))

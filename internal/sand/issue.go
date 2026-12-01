@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"os"
-	"os/exec"
 	"path"
 	"strings"
 
@@ -88,7 +87,7 @@ func runIssueCreate(brief string) error {
 
 func clearIssueDraft(cfg Config, draftDir string) error {
 	remote := fmt.Sprintf("rm -f -- %s", remoteQuote(path.Join(draftDir, "issue.md")))
-	if out, err := exec.Command(sshBin(), cfg.Host, remote).CombinedOutput(); err != nil {
+	if out, err := remoteSh(cfg.Host, remote).CombinedOutput(); err != nil {
 		return fmt.Errorf("clearing the old issue draft on %s: %w: %s", cfg.Host, err, strings.TrimSpace(string(out)))
 	}
 	return nil

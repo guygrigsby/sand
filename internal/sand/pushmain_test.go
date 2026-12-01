@@ -99,7 +99,7 @@ func boxOnMain(t *testing.T, dir string) string {
 		}
 	}
 	ssh := filepath.Join(t.TempDir(), "ssh-login-home")
-	if err := os.WriteFile(ssh, []byte("#!/bin/sh\nshift\ncd \"$HOME\" || exit 1\nexec /bin/sh -c \"$*\"\n"), 0o755); err != nil {
+	if err := os.WriteFile(ssh, []byte("#!/bin/sh\nshift\ncd \"$HOME\" || exit 1\nexec $(command -v zsh || echo /bin/sh) -c \"$*\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("SAND_SSH", ssh)

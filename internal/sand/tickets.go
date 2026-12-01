@@ -14,7 +14,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -220,7 +219,7 @@ func boxAssignments(cfg Config, repo Target) (map[string]boxAssignment, error) {
 	remote := "cd " + remoteQuote(dir) + " 2>/dev/null || exit 0; for d in */; do k=${d%/}; " +
 		`[ -e "$k/ticket.md" ] || continue; w=0; [ -e "$k/withdrawn.md" ] && w=1; m=0; [ -e "$k/merged.md" ] && m=1; ` +
 		`printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$k" "$w" "$m" ` + field("agent") + " " + field("branch") + " " + field("worktree") + "; done"
-	out, err := exec.Command(sshBin(), cfg.Host, remote).Output()
+	out, err := remoteSh(cfg.Host, remote).Output()
 	if err != nil {
 		return nil, fmt.Errorf("listing the assignments on %s: %w", cfg.Host, err)
 	}
@@ -316,7 +315,7 @@ func assignTickets(cfg Config, repo Target, tickets []Ticket, tiers map[string]t
 	repoDir := cmp.Or(flagRepoDir, checkoutDir(repo))
 	if !flagDryRun {
 		fetch := "cd -- " + remoteQuote(repoDir) + " && git fetch --quiet " + shellQuote(flagRemote)
-		if out, err := exec.Command(sshBin(), cfg.Host, fetch).CombinedOutput(); err != nil {
+		if out, err := remoteSh(cfg.Host, fetch).CombinedOutput(); err != nil {
 			return fmt.Errorf("fetching %s in %s:%s: %w (%s)", flagRemote, cfg.Host, repoDir, err, strings.TrimSpace(string(out)))
 		}
 	}
@@ -396,7 +395,7 @@ func assign(cfg Config, repo Target, repoDir string, t Ticket, a rosterAgent, ti
 		`printf '%s\n%s\n' "$w" "$b"`
 	// Stdout only: git's warnings go to stderr, and one in the output became the worktree path.
 	var stderr strings.Builder
-	addCmd := exec.Command(sshBin(), cfg.Host, add)
+	addCmd := remoteSh(cfg.Host, add)
 	addCmd.Stderr = &stderr
 	out, err := addCmd.Output()
 	if err != nil {
@@ -477,7 +476,7 @@ func newFromInbox(cfg Config, answers *bufio.Reader) error {
 		`for f in "$d"/*.csv "$d"/*.csv.taking; do [ -f "$f" ] && [ ! -L "$f" ] && printf 'file\t%s\t%s\t%s\n' "$o" "$r" "${f##*/}"; done; ` +
 		`done; exit 0`
 	var stderr strings.Builder
-	listCmd := exec.Command(sshBin(), cfg.Host, list)
+	listCmd := remoteSh(cfg.Host, list)
 	listCmd.Stderr = &stderr
 	out, err := listCmd.Output()
 	if err != nil {
@@ -543,7 +542,7 @@ func takeInbox(cfg Config, repo Target, listed []string, answers *bufio.Reader) 
 			claim.WriteString(" " + shellQuote(f))
 		}
 		claim.WriteString(`; do [ -f "$f" ] && mv -- "$f" "$f.taking" && printf '%s\n' "$f"; done; exit 0`)
-		out, err := exec.Command(sshBin(), cfg.Host, claim.String()).Output()
+		out, err := remoteSh(cfg.Host, claim.String()).Output()
 		if err != nil {
 			return fmt.Errorf("claiming the inbox files on %s: %w", cfg.Host, err)
 		}
@@ -560,7 +559,7 @@ func takeInbox(cfg Config, repo Target, listed []string, answers *bufio.Reader) 
 		if flagDryRun && slices.Contains(waiting, f) {
 			src = f
 		}
-		raw, err := exec.Command(sshBin(), cfg.Host, "cat -- "+remoteQuote(path.Join(inbox, src))).Output()
+		raw, err := remoteSh(cfg.Host, "cat -- "+remoteQuote(path.Join(inbox, src))).Output()
 		if err != nil {
 			return fmt.Errorf("reading %s:%s/%s: %w", cfg.Host, inbox, src, err)
 		}
@@ -604,7 +603,7 @@ func moveInbox(cfg Config, inbox, f, to, why string) {
 	if why != "" {
 		remote += " && cat > " + shellQuote(dest+".error")
 	}
-	cmd := exec.Command(sshBin(), cfg.Host, remote)
+	cmd := remoteSh(cfg.Host, remote)
 	cmd.Stdin = strings.NewReader(why + "\n")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		warn(fmt.Sprintf("could not move %s.taking to %s/ on %s (%v, %s); the next run takes it again", f, to, cfg.Host, err, strings.TrimSpace(string(out))))

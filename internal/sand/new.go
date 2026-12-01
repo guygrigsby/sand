@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -101,7 +100,7 @@ func clearPRDraft(cfg Config, target Target) error {
 	remote := fmt.Sprintf("rm -f -- %s %s",
 		remoteQuote(path.Join(dir, "pr-title.txt")),
 		remoteQuote(path.Join(dir, "pr-description.md")))
-	if out, err := exec.Command(sshBin(), cfg.Host, remote).CombinedOutput(); err != nil {
+	if out, err := remoteSh(cfg.Host, remote).CombinedOutput(); err != nil {
 		return fmt.Errorf("clearing the old PR draft on %s: %w: %s", cfg.Host, err, strings.TrimSpace(string(out)))
 	}
 	return nil

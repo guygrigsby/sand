@@ -19,6 +19,8 @@ jobs:
         with:
           go-version-file: go.mod
       # The gate first. A tag that cannot pass check is not a release anyone should install.
+      # The box's login shell is zsh, and the tests' fake ssh runs lines in it when it is here.
+      - run: sudo apt-get install -y zsh
       - run: make check
       - run: make dist VERSION=${{ github.ref_name }}
       - run: gh release create "$TAG" build/sand-* --title "sand $TAG" --generate-notes

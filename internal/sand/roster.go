@@ -7,7 +7,6 @@ import (
 	"bufio"
 	"fmt"
 	"io"
-	"os/exec"
 	"regexp"
 	"strings"
 	"sync"
@@ -109,7 +108,7 @@ func triage(cfg Config, tickets []Ticket) []triaged {
 				quoted[j] = shellQuote(a)
 			}
 			remote := `PATH="$HOME/.local/bin:$HOME/bin:$PATH"; ` + strings.Join(quoted, " ")
-			got, err := exec.Command(sshBin(), cfg.Host, remote).Output()
+			got, err := remoteSh(cfg.Host, remote).Output()
 			if err != nil {
 				out[i] = triaged{tierSonnet, fmt.Sprintf("triage failed (%v); sonnet by default", err)}
 				return

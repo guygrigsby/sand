@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -230,7 +229,7 @@ func clearReviewDraft(cfg Config, remotePath string, files []string) error {
 		args = append(args, remoteQuote(path.Join(remotePath, name)))
 	}
 	remote := "rm -f -- " + strings.Join(args, " ")
-	if output, err := exec.Command(sshBin(), cfg.Host, remote).CombinedOutput(); err != nil {
+	if output, err := remoteSh(cfg.Host, remote).CombinedOutput(); err != nil {
 		return fmt.Errorf("clearing the review draft on %s: %w: %s", cfg.Host, err, strings.TrimSpace(string(output)))
 	}
 	return nil

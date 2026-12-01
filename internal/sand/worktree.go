@@ -43,7 +43,7 @@ var sshBackoff = []time.Duration{time.Second, 3 * time.Second, 9 * time.Second}
 // retry can fix; anything else is the box answering, and it answers the same way twice.
 func boxCheckouts(host, repoDir string) ([]worktree, error) {
 	list := func() ([]byte, error) {
-		return exec.Command(sshBin(), host, "cd -- "+remoteQuote(repoDir)+" && git worktree list --porcelain -z").Output()
+		return remoteSh(host, "cd -- "+remoteQuote(repoDir)+" && git worktree list --porcelain -z").Output()
 	}
 	out, err := list()
 	for _, wait := range sshBackoff {

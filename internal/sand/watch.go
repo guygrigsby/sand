@@ -83,8 +83,8 @@ func watchOnce(cfg Config, log, boxText io.Writer, n *notices, asks *publishAsks
 	if _, err := installBoxBinary(cfg, log); err != nil {
 		return err
 	}
-	cmd := exec.Command(sshBin(), "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3", cfg.Host,
-		`"$HOME"/`+boxBinaryPath+" box events --remote-dir "+remoteQuote(cfg.RemoteDir))
+	cmd := remoteSh(cfg.Host, `"$HOME"/`+boxBinaryPath+" box events --remote-dir "+remoteQuote(cfg.RemoteDir),
+		"-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3")
 	cmd.Stderr = boxText
 	acks, err := cmd.StdinPipe()
 	if err != nil {
