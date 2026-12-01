@@ -5,7 +5,8 @@
 | Term | Means | Lives in |
 |------|-------|----------|
 | Ticket | A Jira issue as sand received it: its key, summary and description. Sand never changes it. | Sand |
-| Ticket key | The Jira key, `PLAT-123`. Names the ticket's directory and its branch. | Sand |
+| Ticket key | The Jira key, `PLAT-123`, or a bare number for a one-off task from the run board, `10000`. Names the ticket's directory and its branch. | Sand |
+| Task | A ticket with no Jira issue, written on the run board and keyed by a number from its counter. Its branch is `<prefix>/task-<n>-<summary>`, and its PR has no Fixes line. | Sand |
 | Assignment | One ticket that one agent works, in one worktree on one branch, until it is withdrawn. | Sand |
 | Agent | A named worker from the roster, a creature of Daevabad (`marid`, `djinn`, `rukh`), bound to one tier. It outlives its assignments. The name is how the operator, the orchestrator and other agents address it. | Sand |
 | Roster | The twelve agents, four per tier. A fixed list in sand. | Sand |

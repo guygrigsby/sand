@@ -124,7 +124,7 @@ func shotCmd() *cobra.Command {
 func newCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "new [tickets.csv]",
-		Short: "Give Jira tickets to named agents on the box, all working at once",
+		Short: "Give Jira tickets and one-off tasks to named agents on the box, all at once",
 		Long: "Reads tickets from a Jira CSV export (Issue key, Summary, Description, by header\n" +
 			"name), or asks for one at the prompt. Each gets a worktree on the box at\n" +
 			"~/projects/<repo>-worktrees/<key>, a branch <prefix>/<key>-<summary>, a\n" +

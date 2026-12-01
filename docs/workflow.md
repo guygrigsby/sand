@@ -191,6 +191,10 @@ opens each as a draft PR. The model and its decisions: `docs/specs/tickets.md`, 
   agent's work.
 - **A ticket's PR ends with `Fixes <jira_url>/browse/<key>`**, added by `up` when it opens the PR
   rather than by the agent (`docs/config.md`).
+- **A task's key is a bare number**, for one-off work written on the run board with no Jira issue.
+  Its branch is `<prefix>/task-<n>-<summary>`, because `<prefix>/<n>-<title>` is already a
+  hand-made GitHub-issue branch, and `up` would read a bare number both ways. Its PR gets no
+  Fixes line, and `jira_url` is only needed once a batch holds a Jira key.
 - **A key already assigned is skipped**, and so is its agent's name. A ticket is assigned while
   `tickets/<key>/ticket.md` exists without a `withdrawn.md` beside it. Running the same CSV twice
   starts nothing twice.

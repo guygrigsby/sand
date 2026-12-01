@@ -160,7 +160,7 @@ var configDoc = map[string]string{
 	"branch_prefix": "what `sand new` puts before <key>-<summary>, and what `sand up` reads\n" +
 		"# the ticket key back out of. Required; there is no default.",
 	"jira_url": "the Jira site tickets come from, as in https://<site>.atlassian.net. A ticket's\n" +
-		"# PR ends with `Fixes <jira_url>/browse/<key>`. Required by `sand new`.",
+		"# PR ends with `Fixes <jira_url>/browse/<key>`. Required by `sand new` for a Jira key.",
 }
 
 // configField is one settable key: its name in the file and the field behind it.

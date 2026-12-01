@@ -212,3 +212,21 @@ func TestRunUnitCarriesItsTicketInSystemd(t *testing.T) {
 		t.Errorf("the unit's environment does not name its ticket: %q %v", env, err)
 	}
 }
+
+func TestRunUnitCarriesANumericTaskKey(t *testing.T) {
+	if exec.Command("systemctl", "--user", "show-environment").Run() != nil {
+		t.Skip("no systemd user manager here")
+	}
+	dir := t.TempDir()
+	unit := "sand-test-" + runID()
+	c := exec.Command("sh", "-s", "--", "start", unit, dir, filepath.Join(dir, "run"), filepath.Join(dir, "lock"), "10000", "sleep", "30")
+	c.Stdin = strings.NewReader(runScript)
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("start refused a numeric key: %v\n%s", err, out)
+	}
+	t.Cleanup(func() { _ = exec.Command("systemctl", "--user", "stop", unit).Run() })
+	env, _ := exec.Command("systemctl", "--user", "show", "-p", "Environment", "--value", unit).Output()
+	if !strings.Contains(string(env), "SAND_TICKET=10000") {
+		t.Errorf("environment %q", env)
+	}
+}

@@ -601,3 +601,32 @@ func TestNewFailsATicketWhoseTierIsFull(t *testing.T) {
 		t.Errorf("want a full-tier failure, got %v\n%s", err, printed)
 	}
 }
+
+// One-off tasks from the run board have bare numeric keys. Their branch is task-<n>, because
+// <prefix>/<n>-<title> is already a hand-made GitHub-issue branch and would be read both ways.
+func TestNumericTaskKeys(t *testing.T) {
+	tk, err := ParseTicket("10000", "Do a one-off thing", "", "csv")
+	if err != nil {
+		t.Fatalf("refused a numeric key: %v", err)
+	}
+	branch := ticketBranch("kim", tk)
+	if branch != "kim/task-10000-do-a-one-off-thing" {
+		t.Errorf("branch %q", branch)
+	}
+	if key, ok := ticketFromBranch("kim", branch); !ok || key != "10000" {
+		t.Errorf("ticketFromBranch = %q, %v", key, ok)
+	}
+	if _, ok := issueNumberFromBranch("kim", branch); ok {
+		t.Error("a task branch read as a GitHub-issue branch")
+	}
+	if _, ok := ticketFromBranch("kim", "kim/10000-fix"); ok {
+		t.Error("a GitHub-issue branch read as a task")
+	}
+	link, err := ticketLink(Config{JiraURL: "https://x.atlassian.net"}, "10000")
+	if err != nil || link != "" {
+		t.Errorf("a task has no Jira issue to link, got %q %v", link, err)
+	}
+	if got := string(withFixes([]byte("Body.\n"), link)); got != "Body.\n" {
+		t.Errorf("added a Fixes line with no link: %q", got)
+	}
+}

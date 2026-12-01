@@ -31,13 +31,20 @@ type Ticket struct {
 	Source                    string // csv or paste
 }
 
-var ticketKeyRe = regexp.MustCompile(`\A[A-Z][A-Z0-9]+-[0-9]+\z`)
+// A ticket key is a Jira key, or a bare number for a one-off task from the run board.
+var (
+	ticketKeyRe = regexp.MustCompile(`\A(?:[A-Z][A-Z0-9]+-[0-9]+|[0-9]+)\z`)
+	taskKeyRe   = regexp.MustCompile(`\A[0-9]+\z`)
+)
+
+// isTask reports whether a key is a one-off task's number rather than a Jira issue's key.
+func isTask(key string) bool { return taskKeyRe.MatchString(key) }
 
 // ParseTicket checks a ticket's key and summary, so a Ticket that exists is a valid one.
 func ParseTicket(key, summary, description, source string) (Ticket, error) {
 	key, summary = strings.TrimSpace(key), strings.TrimSpace(summary)
 	if !ticketKeyRe.MatchString(key) {
-		return Ticket{}, fmt.Errorf("%q is not a Jira key like PLAT-123", key)
+		return Ticket{}, fmt.Errorf("%q is not a Jira key like PLAT-123 or a task number", key)
 	}
 	if summary == "" || strings.ContainsAny(summary, "\r\n") {
 		return Ticket{}, fmt.Errorf("%s needs a one-line summary", key)
@@ -105,7 +112,7 @@ func promptTicket(in *bufio.Reader, out io.Writer) (Ticket, error) {
 		}
 		return strings.TrimSpace(s), nil
 	}
-	key, err := line("Jira key: ")
+	key, err := line("Jira key or task number: ")
 	if err != nil {
 		return Ticket{}, fmt.Errorf("no ticket given: %w", err)
 	}
@@ -130,24 +137,34 @@ func promptTicket(in *bufio.Reader, out io.Writer) (Ticket, error) {
 	return ParseTicket(strings.ToUpper(key), summary, desc.String(), "paste")
 }
 
-// ticketBranch is the branch an assignment works on: the prefix, the key, then the summary.
+// ticketBranch is the branch an assignment works on: the prefix, the key, then the summary. A
+// task's key gets `task-` in front, because `<prefix>/<n>-<title>` is already a hand-made
+// GitHub-issue branch, and `up` would read a bare number both ways.
 func ticketBranch(prefix string, t Ticket) string {
-	return branchPrefix(prefix) + t.Key + "-" + branchSlug(t.Summary, "ticket")
+	key := t.Key
+	if isTask(key) {
+		key = "task-" + key
+	}
+	return branchPrefix(prefix) + key + "-" + branchSlug(t.Summary, "ticket")
 }
 
-var ticketBranchRe = regexp.MustCompile(`\A([A-Z][A-Z0-9]+-[0-9]+)-.`)
+var ticketBranchRe = regexp.MustCompile(`\A(?:task-([0-9]+)|([A-Z][A-Z0-9]+-[0-9]+))-.`)
 
 // ticketFromBranch takes the key back out of a branch ticketBranch named.
 func ticketFromBranch(prefix, branch string) (string, bool) {
 	rest, ok := strings.CutPrefix(branch, branchPrefix(prefix))
 	if m := ticketBranchRe.FindStringSubmatch(rest); ok && m != nil {
-		return m[1], true
+		return m[1] + m[2], true
 	}
 	return "", false
 }
 
-// ticketLink is the ticket's page on the configured Jira site.
+// ticketLink is the ticket's page on the configured Jira site, and empty for a task, which has
+// no Jira issue.
 func ticketLink(cfg Config, key string) (string, error) {
+	if isTask(key) {
+		return "", nil
+	}
 	if cfg.JiraURL == "" {
 		return "", fmt.Errorf("no jira_url, so a ticket's PR cannot link its ticket: " +
 			"`sand config set jira_url https://<site>.atlassian.net`")
@@ -155,8 +172,12 @@ func ticketLink(cfg Config, key string) (string, error) {
 	return strings.TrimRight(cfg.JiraURL, "/") + "/browse/" + key, nil
 }
 
-// withFixes ends a PR body with the ticket's Fixes line, unless the body already has it.
+// withFixes ends a PR body with the ticket's Fixes line, unless the body already has it or
+// there is no link to give.
 func withFixes(body []byte, link string) []byte {
+	if link == "" {
+		return body
+	}
 	line := "Fixes " + link
 	if strings.Contains(string(body), line) {
 		return body
@@ -241,10 +262,6 @@ func runNew(args []string, in io.Reader) error {
 	if err := requireBranchPrefix(cfg); err != nil {
 		return err
 	}
-	// Asked now, not when the PR opens an hour of agent work later.
-	if _, err := ticketLink(cfg, "KEY-1"); err != nil {
-		return err
-	}
 	answers := bufio.NewReader(in)
 	if flagInbox {
 		if len(args) > 0 || flagRepoDir != "" {
@@ -320,6 +337,11 @@ func assignTickets(cfg Config, repo Target, tickets []Ticket, tiers map[string]t
 				"To assign it again, clear them there first, which deletes %s's work:\n"+
 				"  git -C %s worktree remove --force %s\n  git -C %s branch -D %s\n  rm -r %s",
 				t.Key, cfg.Host, a.agent, repoDir, a.worktree, repoDir, a.branch, repo.ticketPath(cfg.RemoteDir, t.Key)))
+			continue
+		}
+		// Asked now, not when the PR opens an hour of agent work later.
+		if _, err := ticketLink(cfg, t.Key); err != nil {
+			o.add(label, err)
 			continue
 		}
 		tier, ok := tiers[t.Key]
@@ -417,12 +439,12 @@ func assign(cfg Config, repo Target, repoDir string, t Ticket, a rosterAgent, ti
 
 func workPrompt(t Ticket, agent, branch, dir string) string {
 	return fmt.Sprintf(
-		"Use the sand skill. You are %s, working Jira ticket %s on branch %s in this checkout. "+
+		"Use the sand skill. You are %s, working ticket %s on branch %s in this checkout. "+
 			"Read %s/ticket.md first: its body is the ticket. Confirm %s is checked out and stop if it "+
 			"is not. Do what the ticket asks: change the code, run the project's own checks, and commit "+
 			"as you go on %s, never another branch. When it is done, write a one-line PR title to "+
 			"%s/pr-title.txt and the PR body as GitHub Markdown to %s/pr-description.md. Add no Jira or "+
-			"Fixes line: sand ends the body with the ticket's link (%s). For both, use the voice skill's pr-description register when it is "+
+			"Fixes line: sand adds the ticket's link (%s) itself. For both, use the voice skill's pr-description register when it is "+
 			"there (~/.claude/voice/rules.md, ~/.claude/voice/voice.md). If the ticket cannot be done "+
 			"as written, write no PR description and end by saying why. Do not run sand or gh, or push.",
 		agent, t.Key, branch, dir, branch, branch, dir, dir, t.Key)

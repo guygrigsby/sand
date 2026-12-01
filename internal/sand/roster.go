@@ -87,7 +87,7 @@ func triagePrompt(t Ticket) string {
 	if len(desc) > 8000 {
 		desc = desc[:8000] + "\n(cut)"
 	}
-	return "Pick the Claude model tier for the agent that will do this Jira ticket. " +
+	return "Pick the Claude model tier for the agent that will do this ticket. " +
 		"opus: needs design judgement, is ambiguous, or changes a lot of code. " +
 		"sonnet: a scoped change with clear tests. haiku: small, mechanical and fully specified. " +
 		"Pick the cheapest tier that will do it well; opus is not the default. Answer with exactly " +

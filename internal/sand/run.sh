@@ -43,9 +43,10 @@ END
 	systemctl --user show-environment >/dev/null 2>&1 || { echo "sand: no systemd user manager on $(hostname); loginctl enable-linger $(id -un)" >&2; exit 115; }
 	# The ticket is a property of the unit, which only systemd holds: run.md is the agent's to
 	# rewrite, and the run board finds an assignment's runs to stop them on a withdrawal.
+	# A Jira key, or a bare number for a one-off task.
 	case $ticket in
 	-) ;;
-	*[!A-Z0-9-]* | [!A-Z]* | *[!0-9]) echo "sand: $ticket is not a ticket key" >&2; exit 2 ;;
+	*[!0-9]*) case $ticket in *[!A-Z0-9-]* | [!A-Z]* | *[!0-9]) echo "sand: $ticket is not a ticket key" >&2; exit 2 ;; esac ;;
 	esac
 	props=
 	[ "$ticket" != - ] && props="Environment=SAND_TICKET=$ticket"

@@ -133,7 +133,7 @@ Value object, owned by `Assignment`. A Jira issue as sand received it.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `key` | string | The Jira key, `[A-Z][A-Z0-9]+-[0-9]+`. Names the directory and the branch |
+| `key` | string | The Jira key, `[A-Z][A-Z0-9]+-[0-9]+`, or a task's number, `[0-9]+`. Names the directory and the branch |
 | `summary` | string | One line, not empty |
 | `description` | string | The body, Jira markup kept verbatim. Can be empty, which means Jira had none |
 | `source` | `TicketSource` | How it arrived |
