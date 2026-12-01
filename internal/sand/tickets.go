@@ -296,7 +296,7 @@ func runNew(args []string, in io.Reader) error {
 	}
 	// A CSV can come from the box's inbox, which any agent there can write, and every ticket
 	// becomes a prompt. So the operator sees them all, with triage's tiers, and says yes first.
-	tiers := confirmTickets(cfg, tickets, answers, os.Stdout)
+	tiers := confirmTickets(cfg, "the prompt", tickets, answers, os.Stdout)
 	if tiers == nil {
 		return nil
 	}
@@ -498,6 +498,11 @@ func newFromInbox(cfg Config, answers *bufio.Reader) error {
 			warn(fmt.Sprintf("%s:%s/%s/%s or its inbox is a symlink; skipped", cfg.Host, cfg.RemoteDir, f[1], f[2]))
 		case len(f) == 4 && f[0] == "file":
 			repo := Target{Owner: f[1], Repo: f[2]}
+			// Asked in a dialog with nobody at a terminal: only repos this Mac works on, since any
+			// agent can make an inbox, and a dialog is easy to approve out of habit.
+			if flagDialog && !slices.Contains(checkoutRepos(cfg), repo.Slug()) {
+				continue
+			}
 			files[repo] = append(files[repo], f[3])
 		}
 	}
@@ -580,7 +585,7 @@ func takeInbox(cfg Config, repo Target, listed []string, answers *bufio.Reader) 
 			}
 			continue
 		}
-		got := confirmTickets(cfg, ts, answers, os.Stdout)
+		got := confirmTickets(cfg, repo.Slug()+" inbox/"+f, ts, answers, os.Stdout)
 		if flagDryRun {
 			continue
 		}

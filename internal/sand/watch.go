@@ -120,14 +120,14 @@ const (
 
 // sweepOnSignal sweeps when asked, and every sweepEvery regardless.
 func sweepOnSignal(cfg Config, asked <-chan struct{}, n *notices, log io.Writer) {
-	seen := map[string]bool{}
+	st := &sweepState{seen: map[string]bool{}}
 	tick := time.NewTicker(sweepEvery)
 	for {
 		select {
 		case <-asked:
 		case <-tick.C:
 		}
-		sweep(cfg, seen, n, log)
+		sweep(cfg, st, n, log)
 		time.Sleep(sweepGap)
 	}
 }

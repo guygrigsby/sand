@@ -316,8 +316,13 @@ A ticket it had to leave is reported once per watch process.
 
 1. **It cleans merged tickets** (above).
 2. **It takes uploads.** When a repo in `checkouts` has an upload waiting, the sweep runs `sand new
-   --inbox --dialog`: triage, then one macOS dialog listing the tickets and their tiers, Decline
-   the default, and a decline after ten minutes unanswered. Approve assigns them all.
+   --inbox --dialog`: triage, then one macOS dialog per CSV, naming the repo and the file and
+   listing the tickets and their tiers, Decline the default, and a decline after ten minutes
+   unanswered. Approve assigns them all. It reads only the inboxes of repos in `checkouts`, runs
+   at most every ten minutes, and refuses a CSV of more than 12 tickets, which the dialog cannot
+   show: that goes through `sand new --inbox` in a terminal. A GLM-5.3 review found the first
+   version scanned every inbox on the box, named no repo or file, approved tickets past the
+   twelve it showed, and could be made to ask every minute.
 3. **It publishes.** For each approved, live ticket with a PR description and no `publish.md`,
    once `checkAudit` passes and GitHub has no open PR for its branch, it runs `sand up --ticket
    KEY --yes` in the repo's Mac checkout and writes `tickets/<key>/publish.md`: `opened` with the

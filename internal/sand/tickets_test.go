@@ -852,12 +852,17 @@ func TestNewFromInboxAsksInADialog(t *testing.T) {
 	askOperator = func(msg string) (bool, error) { asked = msg; return false, nil }
 	flagInbox, flagDialog = true, true
 	t.Cleanup(func() { askOperator, flagInbox, flagDialog = saved, false, false })
+	t.Setenv("SAND_CHECKOUTS", "o/r=/mac/r")
+	// A repo this Mac does not check out is not asked about: any agent can make an inbox.
+	other := filepath.Join(base, "x", "y", "inbox")
+	os.MkdirAll(other, 0o755)
+	os.WriteFile(filepath.Join(other, name), []byte("Issue key,Summary\nEVIL-1,x\n"), 0o644)
 	captureStdout(t)
 	if err := runNew(nil, iotest.ErrReader(errors.New("read the terminal"))); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(asked, "PLAT-1") || !strings.Contains(asked, "Fix the leak") {
-		t.Errorf("the dialog said %q", asked)
+	if !strings.Contains(asked, "PLAT-1") || !strings.Contains(asked, "Fix the leak") || !strings.Contains(asked, "o/r") || !strings.Contains(asked, name) {
+		t.Errorf("the dialog said %q; it must name the repo and the file", asked)
 	}
 	if got := read(t, filepath.Join(inbox, "rejected", name+".error")); !strings.Contains(got, "declined") {
 		t.Errorf("declined in the dialog, the file was not rejected: %q", got)
@@ -914,5 +919,21 @@ func TestUpDoesNotReopenAClosedTicketPR(t *testing.T) {
 	}
 	if printed := out(); !strings.Contains(printed, "#44") {
 		t.Errorf("did not say why:\n%s", printed)
+	}
+}
+
+// A batch longer than the dialog shows is not approved unseen: it is refused, and the terminal is
+// where to take it.
+func TestTheIntakeDialogRefusesWhatItCannotShow(t *testing.T) {
+	tickets := make([]Ticket, 13)
+	tiers := make([]triaged, 13)
+	for i := range tickets {
+		tickets[i] = Ticket{Key: fmt.Sprintf("PLAT-%d", i+1), Summary: "x"}
+	}
+	saved := askOperator
+	askOperator = func(string) (bool, error) { t.Error("asked about more than it showed"); return true, nil }
+	t.Cleanup(func() { askOperator = saved })
+	if got := dialogTickets("o/r inbox/a.csv", tickets, tiers); got != nil {
+		t.Errorf("approved %d tickets unseen", len(got))
 	}
 }

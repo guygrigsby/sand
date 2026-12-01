@@ -145,9 +145,9 @@ func publishApproved(cfg Config, slug string, show func(title, msg string) error
 // sweep is all watch does on its own: merged tickets cleaned, waiting uploads taken, then each
 // approved ticket that is ready published, each whose PR conflicts with its base merged, and
 // each pull whose agent finished posted. It runs on connecting, after events and on a clock.
-func sweep(cfg Config, seen map[string]bool, n *notices, log io.Writer) {
-	sweepMerged(cfg, seen, n.show, log)
-	takeUploads(cfg, log)
+func sweep(cfg Config, st *sweepState, n *notices, log io.Writer) {
+	sweepMerged(cfg, st.seen, n.show, log)
+	takeUploads(cfg, st, log)
 	for _, slug := range checkoutRepos(cfg) {
 		publishApproved(cfg, slug, n.show, log)
 		mergeConflicts(cfg, slug, n.show, log)
@@ -155,9 +155,23 @@ func sweep(cfg Config, seen map[string]bool, n *notices, log io.Writer) {
 	}
 }
 
+// sweepState is what the sweep remembers between runs: the reports already shown, and when it
+// last ran intake.
+type sweepState struct {
+	seen       map[string]bool
+	lastIntake time.Time
+}
+
+// intakeGap is the least time between two intakes. Intake asks in a dialog, and any agent can
+// make an upload wait, so it is rationed as the publish dialog is.
+const intakeGap = 10 * time.Minute
+
 // takeUploads runs intake when a repo this Mac checks out has an upload waiting, or one claimed
 // by an intake that died. Intake asks the operator in a dialog before anything is assigned.
-func takeUploads(cfg Config, log io.Writer) {
+func takeUploads(cfg Config, st *sweepState, log io.Writer) {
+	if !st.lastIntake.IsZero() && time.Since(st.lastIntake) < intakeGap {
+		return
+	}
 	var test strings.Builder
 	test.WriteString("false")
 	for _, slug := range checkoutRepos(cfg) {
@@ -170,6 +184,7 @@ func takeUploads(cfg Config, log io.Writer) {
 		return
 	}
 	if waiting {
+		st.lastIntake = time.Now()
 		if err := runIntake(log); err != nil {
 			fmt.Fprintf(log, "intake: %v\n", err)
 		}

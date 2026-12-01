@@ -89,18 +89,22 @@ func TestSweepTakesUploadsOnlyWhenOneWaits(t *testing.T) {
 	saved := runIntake
 	runIntake = func(io.Writer) error { runs++; return nil }
 	t.Cleanup(func() { runIntake = saved })
-	takeUploads(cfg, &strings.Builder{})
+	st := &sweepState{}
+	takeUploads(cfg, st, &strings.Builder{})
 	os.MkdirAll(filepath.Join(base, "x", "y", "inbox"), 0o755)
 	os.WriteFile(filepath.Join(base, "x", "y", "inbox", "20261201-1-a.csv"), []byte("k\n"), 0o644)
-	takeUploads(cfg, &strings.Builder{}) // not a repo this Mac works on
+	takeUploads(cfg, st, &strings.Builder{}) // not a repo this Mac works on
 	if runs != 0 {
 		t.Fatalf("ran intake %d times with nothing waiting here", runs)
 	}
 	os.MkdirAll(filepath.Join(base, "o", "r", "inbox"), 0o755)
 	os.WriteFile(filepath.Join(base, "o", "r", "inbox", "20261201-1-a.csv"), []byte("k\n"), 0o644)
-	takeUploads(cfg, &strings.Builder{})
+	takeUploads(cfg, st, &strings.Builder{})
+	// Rationed: an upload that keeps coming back, re-dropped or left claimed by a trick, does not
+	// make a dialog every minute.
+	takeUploads(cfg, st, &strings.Builder{})
 	if runs != 1 {
-		t.Errorf("ran intake %d times for one upload", runs)
+		t.Errorf("ran intake %d times, want 1 in ten minutes", runs)
 	}
 }
 
