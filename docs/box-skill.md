@@ -9,7 +9,9 @@ it describes.
 The box's own sand travels the same way. It is the Linux build of the Mac's version, used only
 for `sand box dispatch` (ADR 0002). `make install` and `install.sh` put the Linux builds beside the
 Mac's binary, and every agent start copies the one for the box's architecture to
-`~/.sand/bin/sand` when its checksum differs. A Mac without one warns: agents still run, but nothing
+`~/.sand/bin/sand` when its checksum differs. The checksum is the box's own answer, so it catches an accident, not a
+box that lies; the dispatcher holds no credential and the Mac never runs it, so nothing rests on it.
+A Mac without one warns: agents still run, but nothing
 starts the help and audit steps between runs.
 
 `internal/sand/run.sh` travels the same way for the same reason: it is embedded, and the Mac

@@ -638,9 +638,14 @@ func auditDone(t *testing.T, base, key string) {
 	t.Helper()
 	tdir := filepath.Join(base, "o", "r", "tickets", key)
 	run := filepath.Join(base, "o", "r", "runs", "20261201-120000-bbbbbb")
+	audit := filepath.Join(base, "o", "r", "runs", "20261201-110000-cccccc")
 	for p, body := range map[string]string{
-		filepath.Join(tdir, "audit.md"):         "---\noutcome: done\n---\n\nNo findings.\n",
+		filepath.Join(tdir, "audit.md"):         "---\noutcome: done\nrun: 20261201-110000-cccccc\n---\n\nNo findings.\n",
 		filepath.Join(tdir, "audit-resumed.md"): "---\nrun: 20261201-120000-bbbbbb\n---\n",
+		filepath.Join(audit, "run.md"):          "---\nkind: audit\nticket: " + key + "\n---\n",
+		filepath.Join(audit, "log"):             "AUDIT REPORT\nNo findings.\n",
+		filepath.Join(audit, "end.md"):          "---\noutcome: finished\n---\n",
+		filepath.Join(run, "run.md"):            "---\nkind: resume\nticket: " + key + "\n---\n",
 		filepath.Join(run, "end.md"):            "---\noutcome: finished\n---\n",
 	} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -687,5 +692,28 @@ func TestUpWaitsForATicketsAudit(t *testing.T) {
 	}
 	if strings.Contains(read(t, ghLog), "pr\ncreate") || mustRun(t, wt, "git", "rev-parse", "HEAD") != before {
 		t.Error("signed or opened a ticket whose audit has not run")
+	}
+}
+
+// The audit markers are files the audited agent can write, so the gate checks what a dispatched
+// audit leaves too: an audit run on record for this ticket whose log holds a report, and an
+// ended resume run for it. Marker files alone do not open the PR.
+func TestCheckAuditWantsTheRunsNotJustTheMarkers(t *testing.T) {
+	base, _ := harness(t)
+	tdir := filepath.Join(base, "o", "r", "tickets", "PLAT-1")
+	if err := os.MkdirAll(tdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"audit.md":         "---\noutcome: done\nrun: whatever\n---\n\nNo findings.\n",
+		"audit-resumed.md": "---\nrun: none\n---\n",
+	} {
+		if err := os.WriteFile(filepath.Join(tdir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg, _ := Resolve(flagHost, flagRemoteDir)
+	if err := checkAudit(cfg, Target{Owner: "o", Repo: "r", Ticket: "PLAT-1"}); err == nil {
+		t.Error("forged audit markers opened the gate")
 	}
 }
