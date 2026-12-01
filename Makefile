@@ -33,6 +33,7 @@ test:
 lint:
 	$(GO) vet ./...
 	@out=$$(gofmt -l .); [ -z "$$out" ] || { echo "gofmt wants:"; echo "$$out"; exit 1; }
+	@$(GO) fix -diff ./... || { echo "go fix wants the above; run go fix ./..."; exit 1; }
 
 # The Mac is the real target, so a build for it is part of the gate.
 mac:

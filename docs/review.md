@@ -1,7 +1,7 @@
 # PR review comments: `sand pr review`, `sand comments pull` / `push`
 
 Pull starts its agent in the box worktree for the PR's branch, else the primary checkout
-(`docs/workflow.md`). PR files keep their paths and the repo lock because worktrees share the drafts.
+(`docs/workflow.md`). PR files keep their paths; the lock is the checkout's, below.
 
 ## New comments: `sand pr review`
 
@@ -59,15 +59,60 @@ turn, and skipping one that had work costs the review. The prompt tells the agen
 read-only, because there is no `## reply` slot to write into and nothing of its answer goes
 back to GitHub; what it did with them comes out in its final report instead.
 
-The agent runs under `flock -n` on `<remote_dir>/locks/<repo>.lock`, held for the whole run.
+The agent runs as a `systemd --user` unit on the box (`internal/sand/run.sh`, below), under
+`flock -n` on `<remote_dir>/locks/<repo>.lock`, held for the whole run.
 Two agents in one checkout is not a race to lose, it is a corrupted working tree: they edit the
 same files, commit over each other and answer the same thread twice. It is also easy to cause,
 since `pull` is one command per PR, two PRs share a repo, and an operator who thinks a run has
 stalled re-runs it. A missing `flock` on the box is a stop, not a fallback to running unlocked.
-The lock is keyed by repo rather than by the checkout path, so two `--repo-dir` runs of one repo
-wait on each other: over-locking costs a wait, under-locking costs the tree. `flock -n` is
-silent on failure, so the remote line uses exit codes (111 taken, 112 no checkout, 113 no flock,
-114 no harness) and `RunAgent` turns them into the message.
+The primary checkout's lock is keyed by repo rather than by its path, so two `--repo-dir` runs of
+one repo wait on each other: over-locking costs a wait, under-locking costs the tree. A linked
+worktree gets `<repo>@<path>.lock`, from the absolute path git reports for it, so one tree cannot
+be named two ways. It used to share the repo lock, and that made running every PR's agent at once
+impossible: the second agent found the lock taken while working in a different tree. Every PR's
+files are in their own `pr-<n>/`, and a branch is in one worktree, so the per-tree lock still
+covers the same drafts the shared one did. Every branch with no linked worktree resolves to the
+primary checkout, and they still share its one lock. `flock -n` is
+silent on failure, so `run.sh` uses exit codes (111 taken, 112 no checkout, 113 no flock,
+114 no harness, 115 no systemd user manager) and `RunAgent` turns them into the message.
+
+**Runs are units, not ssh sessions.** The agent used to live inside the ssh command the Mac held
+open, so Ctrl-C, a closed Rex session or a dropped connection killed it mid-edit. That stopped
+mattering little once several agents run at once from one shortcut and the work takes an hour.
+`run.sh start` checks the checkout, flock, the harness and the lock, then hands the harness to
+`systemd-run --user` and returns. `run.sh follow` streams the run's log until the unit is gone.
+The script travels on stdin with every call, so the box has nothing installed and nothing to go
+stale, the same reason the skill comes from the Mac's binary.
+
+- **Each run has a directory**, `<remote_dir>/<owner>/<repo>/runs/<id>/`: `run.md` (kind,
+  command, session id, unit, checkout, start time and the prompt), `log` (everything the
+  harness printed) and `end.md` (outcome, exit code, time, systemd's own result). The Mac writes
+  `run.md` before the unit starts, so no run exists without its record. `ExecStopPost` writes
+  `end.md`, because the agent can end long after the ssh that started it is gone.
+- **The outcome is finished, failed, stopped or lost.** `systemctl stop` is told apart from a
+  crash by systemd's own variables (`EXIT_CODE=killed`, `EXIT_STATUS=TERM`, `SERVICE_RESULT=success`).
+  A unit gone with no end recorded is lost, which is a reboot. `follow` exits with the harness's
+  status, or 120, 121 and 122 for stopped, lost and killed, and 123 when the watching stopped
+  and the unit is still going.
+- **`follow` records an end only when systemd says the unit is gone.** A closed ssh used to kill
+  `follow`'s tail and leave the script to write `outcome: lost` for agents that were still
+  working, which is what one Ctrl-C did to three agents at once. Now a tail that stops with no
+  end recorded asks systemd first. An active unit gets exit 123 and nothing on disk, and only an
+  inactive one with no end after a short wait is lost.
+- **A ticket's run carries its key in systemd**, `Environment=SAND_TICKET=<key>`, set when the unit
+  is created, and read with `systemctl --user show -p Environment`. The run board finds an
+  assignment's running units this way to stop them on a withdrawal. `run.md` says the same thing,
+  but the agent can rewrite it and slip out of a withdrawal, while a unit's properties are
+  systemd's. `run.sh` checks the key's shape too, because systemd splits that value on spaces.
+- **sand gives the harness its session id** (`--session-id`, both harnesses take one), so a run can
+  be resumed by what `run.md` says, whatever the harness printed. An `--agent` command has none.
+- **`follow` waits on the run's end, not the agent's exit.** A tail that stopped when the agent
+  exited could miss its last lines, which land just before.
+- **The unit's environment is the user manager's plus `PATH`.** The ssh command used to get
+  whatever zsh sourced from `~/.zshenv`. A variable a harness needs goes in
+  `~/.config/environment.d/*.conf` on the box.
+- **A unit needs a user manager that outlives the login**: `loginctl enable-linger` on the box.
+  Without one, `start` stops with that command.
 
 Pull and push acquire that same lock before reading the box's files and hold it through the
 upload. A dedicated SSH connection holds the lock until its stdin closes; a lost connection
@@ -93,16 +138,13 @@ snapshot used to replace unrelated CI notes written while replies were being pos
   that is installed. Guessing more paths (a node version directory, a pyenv shim) is guessing at
   another machine's install, which is what the message is for.
 
-PR defaults to the one for the Mac's current branch; a number or a PR URL overrides.
+With no PR named, pull and push work on every box branch with an open PR (`docs/workflow.md`);
+pulls start all their agents at once. A number or a PR URL works on that PR alone.
 
-**Which PR the current branch has is asked by repo and head, never guessed from the remotes.**
-`gh pr view` with no argument works the head repo out of the local remotes, and the box is one of
-them: in another repo it read `box:projects/other` as owner `projects`, looked for a
-head of `projects:<branch>`, and reported no open PR for a branch whose PR was open. `sand
-comments pull`, `ci pull` and `comments push` all entered through that, while `status` and `up`
-were fine, because they went through `currentBranchPR`, which passes `--repo` and `--head`.
-`ResolveTarget` now calls the same function: one implementation, and nothing about the ring's own
-remotes can change the answer.
+**Which PR a branch has is asked by repo, never guessed from the remotes.** `gh pr view` with no
+argument works the head repo out of the local remotes, and the box is one of them: in another
+repo it read `box:projects/other` as owner `projects`, looked for a head of `projects:<branch>`,
+and reported no open PR for a branch whose PR was open. The one list of open PRs passes `--repo`.
 
 ## Things that are the way they are on purpose
 

@@ -1,6 +1,6 @@
 # Working on it
 
-`make check` is the gate: `go vet`, `gofmt`, tests, a linux build and the darwin/arm64 build.
+`make check` is the gate: `go vet`, `gofmt`, `go fix -diff`, tests, a linux build and the darwin/arm64 build. `go fix` is in it so code that predates a modern idiom (`wg.Go`, `strings.SplitSeq`, `slices.Contains`) fails here rather than in a review.
 
 `bench_test.go` holds the benchmarks, which the gate does not run (`go test ./internal/sand/
 -run xxx -bench .` does). They all measure the same thing: reading a branch. Every way of

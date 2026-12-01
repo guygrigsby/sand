@@ -1,0 +1,632 @@
+package sand
+
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// Jira's export: columns in its own order, headers repeated, a BOM, multi-line descriptions.
+func TestParseTicketsCSVReadsJirasExport(t *testing.T) {
+	in := "\ufeffSummary,Issue key,Issue id,Labels,Labels,Description\n" +
+		"Fix the fd leak,PLAT-1,10001,a,b,\"It leaks.\n\nOn every return path.\"\n" +
+		"Second thing,PLAT-2,10002,,,\n"
+	got, err := ParseTicketsCSV(strings.NewReader(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Key != "PLAT-1" || got[0].Summary != "Fix the fd leak" ||
+		got[0].Description != "It leaks.\n\nOn every return path." || got[1].Description != "" || got[0].Source != "csv" {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestParseTicketsCSVNamesTheBadRow(t *testing.T) {
+	for in, want := range map[string]string{
+		"Summary,Description\nx,y\n":                  `no "issue key" column`,
+		"Issue key,Summary\nPLAT-1,ok\nnot a key,x\n": "CSV row 3",
+		"Issue key,Summary\nPLAT-1,ok\nPLAT-2,\n":     "PLAT-2 needs a one-line summary",
+		"Issue key,Summary\nPLAT-1,\"two\nlines\"\n":  "one-line summary",
+		"Issue key,Summary,Description\n":             "no ticket rows",
+	} {
+		if _, err := ParseTicketsCSV(strings.NewReader(in)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: want %q, got %v", in, want, err)
+		}
+	}
+}
+
+// A lone dot ends the description, so the confirmation can still be read after it.
+func TestPromptTicketStopsAtALoneDot(t *testing.T) {
+	in := bufio.NewReader(strings.NewReader("PLAT-8\nThing\nBody.\n\nMore.\n.\ny\n"))
+	got, err := promptTicket(in, io.Discard)
+	if err != nil || got.Description != "Body.\n\nMore." {
+		t.Fatalf("%q %v", got.Description, err)
+	}
+	if rest, _ := in.ReadString('\n'); rest != "y\n" {
+		t.Errorf("read past the dot: left %q", rest)
+	}
+}
+
+func TestPromptTicketReadsTheDescriptionToTheEnd(t *testing.T) {
+	in := bufio.NewReader(strings.NewReader("plat-7\nDo the thing\nFirst paragraph.\n\nSecond.\n"))
+	got, err := promptTicket(in, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Key != "PLAT-7" || got.Summary != "Do the thing" || got.Description != "First paragraph.\n\nSecond." || got.Source != "paste" {
+		t.Errorf("%+v", got)
+	}
+}
+
+// One CSV becomes one worktree, branch, ticket.md and named agent per ticket, every agent
+// running at once, and a key already assigned is left to the agent that has it.
+func TestNewAssignsEveryTicketAndStartsTheirAgentsAtOnce(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, _ := harness(t)
+	box, _, _ := boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	home := os.Getenv("HOME")
+	live := filepath.Join(base, "o", "r", "tickets", "PLAT-9")
+	if err := os.MkdirAll(live, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(live, "ticket.md"), []byte("---\nkey: PLAT-9\nagent: djinn\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	csvFile := filepath.Join(t.TempDir(), "tickets.csv")
+	if err := os.WriteFile(csvFile, []byte("Issue key,Summary,Description\nPLAT-1,Fix the leak,It leaks.\nPLAT-2,Add a flag,Needs --x.\nPLAT-9,Taken,Already going.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	barrier, cwds := t.TempDir(), filepath.Join(t.TempDir(), "cwds")
+	t.Setenv("BARRIER", barrier)
+	t.Setenv("CWDS", cwds)
+	agent := filepath.Join(t.TempDir(), "agent")
+	if err := os.WriteFile(agent, []byte(`#!/bin/sh
+touch "$BARRIER/$$"
+i=0
+while [ "$(ls "$BARRIER" | wc -l)" -lt 2 ]; do
+  sleep 0.1; i=$((i+1)); [ $i -gt 100 ] && { echo alone; exit 3; }
+done
+pwd >> "$CWDS"
+d=$(printf '%s\n' "$@" | sed -n 's|.* to \(.*\)/pr-title.txt.*|\1|p')
+echo "Title from $(git branch --show-current)" > "$d/pr-title.txt"
+echo "Jira: body" > "$d/pr-description.md"
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newCmd() // registering the flags sets --agent, so the fake goes in after
+	flagAgent = agent
+	out := captureStdout(t)
+	if err := runNew([]string{csvFile}, strings.NewReader("y\n")); err != nil {
+		t.Fatalf("new: %v\n%s", err, out())
+	}
+	_ = cmd
+	printed := out()
+
+	wt := func(key string) string { return filepath.Join(home, "projects", "r-worktrees", key) }
+	got := strings.Split(strings.TrimSpace(read(t, cwds)), "\n")
+	if len(got) != 2 || !slices.Contains(got, wt("PLAT-1")) || !slices.Contains(got, wt("PLAT-2")) {
+		t.Errorf("agents ran in %v", got)
+	}
+	for key, want := range map[string][]string{
+		"PLAT-1": {"agent: shedu", "branch: kim/PLAT-1-fix-the-leak", "worktree: " + wt("PLAT-1"), "It leaks."},
+		"PLAT-2": {"agent: simurgh", "branch: kim/PLAT-2-add-a-flag", "Needs --x."},
+	} {
+		rec := read(t, filepath.Join(base, "o", "r", "tickets", key, "ticket.md"))
+		for _, w := range want {
+			if !strings.Contains(rec, w) {
+				t.Errorf("%s ticket.md missing %q:\n%s", key, w, rec)
+			}
+		}
+	}
+	if got := mustRun(t, wt("PLAT-1"), "git", "branch", "--show-current"); got != "kim/PLAT-1-fix-the-leak" {
+		t.Errorf("PLAT-1 worktree on %q", got)
+	}
+	if mustRun(t, box, "git", "branch", "--show-current") != "feature" {
+		t.Error("new moved the box's primary checkout")
+	}
+	for _, w := range []string{"nothing  PLAT-9: already assigned to djinn", "ok       shedu PLAT-1", "ok       simurgh PLAT-2", "[shedu PLAT-1]"} {
+		if !strings.Contains(printed, w) {
+			t.Errorf("output missing %q:\n%s", w, printed)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(base, "o", "r", "tickets", "PLAT-9", "pr-title.txt")); err == nil {
+		t.Error("worked a ticket that was already assigned")
+	}
+}
+
+// An assignment's PR opens from its ticket's directory, as a draft.
+func TestUpOpensATicketAsADraftPR(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, ghLog := harness(t)
+	box, _, _ := boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	t.Setenv("SAND_JIRA_URL", "https://tailscale.atlassian.net/")
+	branch := "kim/PLAT-1-fix-the-leak"
+	wt := filepath.Join(t.TempDir(), "PLAT-1")
+	mustRun(t, box, "git", "worktree", "add", "-b", branch, wt)
+	commit(t, wt, "leak.txt", "fixed\n", "leak: close the fd")
+	mustRun(t, dir, "git", "config", "url."+wt+".insteadOf", "box:"+wt)
+	tdir := filepath.Join(base, "o", "r", "tickets", "PLAT-1")
+	if err := os.MkdirAll(tdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"pr-title.txt": "Close the leaked fd\n", "pr-description.md": "Jira: PLAT-1\n\nCloses it.\n"} {
+		if err := os.WriteFile(filepath.Join(tdir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := upCmd()
+	cmd.SetIn(strings.NewReader("y\n"))
+	flagYes = true
+	t.Cleanup(func() { flagYes = false })
+	out := captureStdout(t)
+	if err := runUp(cmd, nil); err != nil {
+		t.Fatalf("up: %v\n%s", err, out())
+	}
+	log := read(t, ghLog)
+	if !strings.Contains(log, "--head\n"+branch+"\n") || !strings.Contains(log, "Close the leaked fd") || !strings.Contains(log, "\n--draft\n") {
+		t.Errorf("did not open the ticket as a draft PR:\n%s", log)
+	}
+	if body := read(t, os.Getenv("GH_PR_BODY")); !strings.HasSuffix(body, "\n\nFixes https://tailscale.atlassian.net/browse/PLAT-1\n") {
+		t.Errorf("the PR body does not end with the ticket's Fixes link:\n%q", body)
+	}
+}
+
+// The link is the Mac's to add, so with no Jira site configured the PR does not open, and
+// nothing is signed first.
+func TestUpRefusesATicketPRWithoutAJiraURL(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, ghLog := harness(t)
+	box, _, _ := boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	t.Setenv("SAND_JIRA_URL", "")
+	branch := "kim/PLAT-1-fix-the-leak"
+	wt := filepath.Join(t.TempDir(), "PLAT-1")
+	mustRun(t, box, "git", "worktree", "add", "-b", branch, wt)
+	commit(t, wt, "leak.txt", "fixed\n", "leak: close the fd")
+	tdir := filepath.Join(base, "o", "r", "tickets", "PLAT-1")
+	if err := os.MkdirAll(tdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"pr-title.txt": "Close the leaked fd\n", "pr-description.md": "Closes it.\n"} {
+		if err := os.WriteFile(filepath.Join(tdir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := mustRun(t, wt, "git", "rev-parse", "HEAD")
+	cmd := upCmd()
+	cmd.SetIn(strings.NewReader("y\n"))
+	flagYes = true
+	t.Cleanup(func() { flagYes = false })
+	out := captureStdout(t)
+	_ = runUp(cmd, nil)
+	if printed := out(); !strings.Contains(printed, "jira_url") {
+		t.Errorf("did not say what to set:\n%s", printed)
+	}
+	if strings.Contains(read(t, ghLog), "pr\ncreate") {
+		t.Error("opened a ticket PR with no Fixes link")
+	}
+	if mustRun(t, wt, "git", "rev-parse", "HEAD") != before {
+		t.Error("signed the branch before refusing")
+	}
+}
+
+// git's warnings go to stderr, and the worktree path was read out of stdout and stderr mixed:
+// an ambiguous base ref made the warning the recorded worktree.
+func TestNewRecordsTheWorktreePathPastGitWarnings(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, _ := harness(t)
+	box, _, _ := boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	mustRun(t, box, "git", "update-ref", "refs/heads/origin/main", "HEAD") // origin/main is now ambiguous
+	cmd := newCmd()
+	flagAgent = "true"
+	captureStdout(t)
+	_ = runNew(nil, strings.NewReader("PLAT-3\nA thing\n.\ny\n"))
+	_ = cmd
+	want := filepath.Join(os.Getenv("HOME"), "projects", "r-worktrees", "PLAT-3")
+	if rec := read(t, filepath.Join(base, "o", "r", "tickets", "PLAT-3", "ticket.md")); !strings.Contains(rec, "worktree: "+want+"\n") {
+		t.Errorf("ticket.md does not record %s:\n%s", want, rec)
+	}
+}
+
+// Only a directory named for a key, and only its front matter, says a ticket is assigned.
+func TestLiveAssignmentsReadsOnlyKeysAndFrontMatter(t *testing.T) {
+	base, _ := harness(t)
+	tickets := filepath.Join(base, "o", "r", "tickets")
+	for dir, body := range map[string]string{
+		"PLAT-1 junk": "---\nkey: PLAT-1\nagent: djinn\n---\n",
+		"PLAT-2":      "---\nkey: PLAT-2\nagent: ifrit\n---\n\nagent: impostor\n",
+	} {
+		if err := os.MkdirAll(filepath.Join(tickets, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tickets, dir, "ticket.md"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg, _ := Resolve(flagHost, flagRemoteDir)
+	live, err := liveAssignments(cfg, Target{Owner: "o", Repo: "r"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := live["PLAT-1"]; ok || live["PLAT-2"] != "ifrit" || len(live) != 1 {
+		t.Errorf("live = %v, want only PLAT-2 by ifrit", live)
+	}
+}
+
+// A CSV can come from the box, where any agent can write one, so `sand new` shows its tickets and
+// assigns nothing unless the operator says yes.
+func TestNewAsksBeforeAssigningACSV(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, _ := harness(t)
+	boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	csvFile := filepath.Join(t.TempDir(), "tickets.csv")
+	if err := os.WriteFile(csvFile, []byte("Issue key,Summary\nPLAT-1,Fix the leak\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newCmd()
+	flagAgent = "true"
+	out := captureStdout(t)
+	_ = runNew([]string{csvFile}, strings.NewReader("n\n"))
+	_ = cmd
+	if _, err := os.Stat(filepath.Join(base, "o", "r", "tickets", "PLAT-1")); err == nil {
+		t.Error("assigned a ticket the operator declined")
+	}
+	if printed := out(); !strings.Contains(printed, "PLAT-1  Fix the leak") {
+		t.Errorf("asked without listing the tickets:\n%s", printed)
+	}
+}
+
+// inboxFile puts a CSV in the box's inbox the way the run board does.
+func inboxFile(t *testing.T, base, name, body string) string {
+	t.Helper()
+	dir := filepath.Join(base, "o", "r", "inbox")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// The inbox is consumed file by file: a confirmed one assigns its tickets and moves to done/, a
+// declined one and one that does not parse move to rejected/ with the reason beside them.
+func TestNewFromInboxConsumesEveryFile(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, _ := harness(t)
+	boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	inbox := inboxFile(t, base, "20261130-100000-a.csv", "Issue key,Summary\nPLAT-1,Fix the leak\n")
+	inboxFile(t, base, "20261130-100001-b.csv", "Issue key,Summary\nPLAT-2,Declined one\n")
+	inboxFile(t, base, "20261130-100002-c.csv", "Issue key,Summary\nnot a key,x\n")
+	inboxFile(t, base, "20261130-100003-d.csv.tmp", "Issue key,Summary\nPLAT-4,Half written\n")
+	cmd := newCmd()
+	flagAgent, flagInbox = "true", true
+	t.Cleanup(func() { flagInbox = false })
+	out := captureStdout(t)
+	err := runNew(nil, strings.NewReader("y\nn\n"))
+	printed := out()
+	if err != nil {
+		t.Fatalf("new --inbox: %v\n%s", err, printed)
+	}
+	_ = cmd
+	tickets := filepath.Join(base, "o", "r", "tickets")
+	if _, err := os.Stat(filepath.Join(tickets, "PLAT-1", "ticket.md")); err != nil {
+		t.Errorf("the confirmed ticket was not assigned: %v\n%s", err, printed)
+	}
+	for _, k := range []string{"PLAT-2", "PLAT-4"} {
+		if _, err := os.Stat(filepath.Join(tickets, k)); err == nil {
+			t.Errorf("assigned %s", k)
+		}
+	}
+	for p, want := range map[string]string{
+		"done/20261130-100000-a.csv":           "PLAT-1",
+		"rejected/20261130-100001-b.csv.error": "declined by the operator",
+		"rejected/20261130-100002-c.csv.error": "CSV row 2",
+		"20261130-100003-d.csv.tmp":            "PLAT-4",
+	} {
+		if got, err := os.ReadFile(filepath.Join(inbox, p)); err != nil || !strings.Contains(string(got), want) {
+			t.Errorf("%s: want %q, got %q, %v", p, want, got, err)
+		}
+	}
+	if !strings.Contains(printed, "PLAT-1  Fix the leak") {
+		t.Errorf("did not list the tickets before asking:\n%s", printed)
+	}
+}
+
+// A symlinked inbox could point one repo's uploads at another repo's agents. It is skipped, with
+// a warning, and every other repo's inbox is still taken.
+func TestNewFromInboxSkipsASymlinkedInbox(t *testing.T) {
+	base, _ := harness(t)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	elsewhere := t.TempDir()
+	if err := os.WriteFile(filepath.Join(elsewhere, "20261130-100000-a.csv"), []byte("Issue key,Summary\nPLAT-1,x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(base, "o", "r"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(base, "o", "r", "inbox")); err != nil {
+		t.Fatal(err)
+	}
+	flagInbox = true
+	t.Cleanup(func() { flagInbox = false })
+	captureStdout(t)
+	if err := runNew(nil, strings.NewReader("y\n")); err != nil {
+		t.Fatalf("one linked inbox stopped the run: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(elsewhere, "20261130-100000-a.csv")); err != nil {
+		t.Errorf("took a file through a symlinked inbox: %v", err)
+	}
+}
+
+// The run board writes one inbox per repo, and the operator runs this wherever they are. It used
+// to read only the inbox of the checkout it ran in, so an aperture upload sat unseen while it ran
+// in sand's. Every repo's inbox is taken, and the repo comes from the inbox's path.
+func TestNewFromInboxTakesEveryRepoWhereverItRuns(t *testing.T) {
+	base, ghLog := harness(t)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	t.Chdir(t.TempDir()) // not a checkout of anything
+	other := filepath.Join(base, "tailscale", "aperture", "inbox")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name := "20261130-234634-Tailscale-1.csv"
+	if err := os.WriteFile(filepath.Join(other, name), []byte("Issue key,Summary\nAPER-124,No-egress hardening\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	flagInbox = true
+	t.Cleanup(func() { flagInbox = false })
+	out := captureStdout(t)
+	if err := runNew(nil, strings.NewReader("n\n")); err != nil {
+		t.Fatalf("new --inbox: %v\n%s", err, out())
+	}
+	printed := out()
+	for _, want := range []string{"tailscale/aperture", "APER-124  No-egress hardening"} {
+		if !strings.Contains(printed, want) {
+			t.Errorf("output missing %q:\n%s", want, printed)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(other, "rejected", name+".error")); err != nil || !strings.Contains(string(got), "declined") {
+		t.Errorf("the aperture file was not taken: %q %v", got, err)
+	}
+	if b, _ := os.ReadFile(ghLog); strings.Contains(string(b), "repo view") {
+		t.Error("asked gh which repo this is; the inbox's path already says")
+	}
+}
+
+// A withdrawn ticket's worktree, branch and directory are still on the box, and assigning it
+// again over them would fail at the worktree, or leave the new ticket.md beside the old
+// withdrawn.md. So it is refused, naming what to clear, and nothing is touched.
+func TestNewRefusesAWithdrawnKeyUntilItIsCleared(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, _ := harness(t)
+	boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	tdir := filepath.Join(base, "o", "r", "tickets", "PLAT-5")
+	if err := os.MkdirAll(tdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"ticket.md":    "---\nkey: PLAT-5\nagent: djinn\nbranch: kim/PLAT-5-old\nworktree: /box/r-worktrees/PLAT-5\n---\n",
+		"withdrawn.md": "---\nreason: wrong ticket\nwithdrawn_at: 2026-11-30T10:00:00Z\n---\n",
+	} {
+		if err := os.WriteFile(filepath.Join(tdir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := newCmd()
+	flagAgent = "true"
+	out := captureStdout(t)
+	err := runNew(nil, strings.NewReader("PLAT-5\nAgain\n.\ny\n"))
+	_ = cmd
+	printed := out()
+	if err == nil {
+		t.Errorf("assigned a withdrawn key again\n%s", printed)
+	}
+	for _, want := range []string{"PLAT-5 was withdrawn", "kim/PLAT-5-old", "/box/r-worktrees/PLAT-5"} {
+		if !strings.Contains(printed, want) {
+			t.Errorf("summary missing %q:\n%s", want, printed)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(tdir, "withdrawn.md")); err != nil {
+		t.Error("the withdrawal went missing")
+	}
+}
+
+// claimProbe answers the confirmation, noting what the inbox held at that moment.
+type claimProbe struct {
+	inbox, name string
+	seen        []string
+	answer      *strings.Reader
+}
+
+func (c *claimProbe) Read(p []byte) (int, error) {
+	if c.seen == nil {
+		entries, _ := os.ReadDir(c.inbox)
+		c.seen = []string{}
+		for _, e := range entries {
+			c.seen = append(c.seen, e.Name())
+		}
+	}
+	return c.answer.Read(p)
+}
+
+// done/ is the record of what was assigned, so the file is claimed before it is read: an edit
+// on the page after the read would otherwise be what moved to done/.
+func TestNewFromInboxClaimsAFileBeforeReadingIt(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, _ := harness(t)
+	boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	name := "20261130-100000-a.csv"
+	inbox := inboxFile(t, base, name, "Issue key,Summary\nPLAT-1,Fix the leak\n")
+	// A claim left by a run that died: taken again, under its own name.
+	inboxFile(t, base, "20261130-090000-old.csv.taking", "Issue key,Summary\nPLAT-2,Left over\n")
+	cmd := newCmd()
+	flagAgent, flagInbox = "true", true
+	t.Cleanup(func() { flagInbox = false })
+	probe := &claimProbe{inbox: inbox, name: name, answer: strings.NewReader("y\ny\n")}
+	out := captureStdout(t)
+	if err := runNew(nil, probe); err != nil {
+		t.Fatalf("new --inbox: %v\n%s", err, out())
+	}
+	_ = cmd
+	if !slices.Contains(probe.seen, name+".taking") || slices.Contains(probe.seen, name) {
+		t.Errorf("asked before claiming %s; the inbox held %v", name, probe.seen)
+	}
+	for _, p := range []string{"done/" + name, "done/20261130-090000-old.csv"} {
+		if _, err := os.Stat(filepath.Join(inbox, p)); err != nil {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+	for _, p := range []string{name, name + ".taking", "20261130-090000-old.csv.taking"} {
+		if _, err := os.Stat(filepath.Join(inbox, p)); err == nil {
+			t.Errorf("%s is still in the inbox", p)
+		}
+	}
+}
+
+func TestParseTriageReadsOneTierAndItsReason(t *testing.T) {
+	for in, want := range map[string]triaged{
+		"haiku: rename one flag\n":                 {tierHaiku, "rename one flag"},
+		"  Opus — needs a design call\nmore words": {tierOpus, "needs a design call"},
+		"sonnet - scoped change with tests":        {tierSonnet, "scoped change with tests"},
+	} {
+		if got := parseTriage(in); got != want {
+			t.Errorf("parseTriage(%q) = %+v, want %+v", in, got, want)
+		}
+	}
+	if got := parseTriage("I think this needs gpt-9"); got.tier != tierSonnet || !strings.Contains(got.reason, "no tier") {
+		t.Errorf("an answer naming no tier should fall back to sonnet and say so, got %+v", got)
+	}
+}
+
+func TestParseAssignAnswerTakesOverrides(t *testing.T) {
+	keys := []string{"PLAT-1", "PLAT-2"}
+	yes, over, err := parseAssignAnswer("y PLAT-2=opus", keys)
+	if err != nil || !yes || over["PLAT-2"] != tierOpus || len(over) != 1 {
+		t.Errorf("got %v %v %v", yes, over, err)
+	}
+	for _, bad := range []string{"y PLAT-9=opus", "y PLAT-1=gpt", "y PLAT-1"} {
+		if _, _, err := parseAssignAnswer(bad, keys); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	if yes, _, _ := parseAssignAnswer("n", keys); yes {
+		t.Error("n read as yes")
+	}
+}
+
+// fakeTriage answers every ticket with the same tier, the way a Haiku pass would.
+func fakeTriage(t *testing.T, answer string) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "triage")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\necho '"+answer+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	saved := triageCommand
+	triageCommand = []string{p}
+	t.Cleanup(func() { triageCommand = saved })
+}
+
+// Triage picks the tier, the first free agent of that tier gets the ticket, and an override at
+// the confirmation wins over triage.
+func TestNewGivesEachTicketAnAgentOfItsTier(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, _ := harness(t)
+	boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	fakeTriage(t, "haiku: a one-line change")
+	csvFile := filepath.Join(t.TempDir(), "t.csv")
+	if err := os.WriteFile(csvFile, []byte("Issue key,Summary\nPLAT-1,One\nPLAT-2,Two\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newCmd()
+	flagAgent = "true"
+	out := captureStdout(t)
+	if err := runNew([]string{csvFile}, strings.NewReader("y PLAT-2=opus\n")); err != nil {
+		t.Fatalf("new: %v\n%s", err, out())
+	}
+	_ = cmd
+	printed := out()
+	if !strings.Contains(printed, "PLAT-1  One  → haiku: a one-line change") {
+		t.Errorf("the confirmation does not show triage's tier and reason:\n%s", printed)
+	}
+	for key, want := range map[string][]string{
+		"PLAT-1": {"agent: rukh", "tier: haiku", "tier_reason: a one-line change"},
+		"PLAT-2": {"agent: marid", "tier: opus", "tier_reason: operator"},
+	} {
+		rec := read(t, filepath.Join(base, "o", "r", "tickets", key, "ticket.md"))
+		for _, w := range want {
+			if !strings.Contains(rec, w) {
+				t.Errorf("%s ticket.md missing %q:\n%s", key, w, rec)
+			}
+		}
+	}
+}
+
+// Four agents per tier: a fifth ticket for a full tier fails, saying how to free one.
+func TestNewFailsATicketWhoseTierIsFull(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, _ := harness(t)
+	boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	fakeTriage(t, "haiku: small")
+	for i, name := range []string{"rukh", "karkadann", "ghoul", "nasnas"} {
+		d := filepath.Join(base, "o", "r", "tickets", fmt.Sprintf("BUSY-%d", i+1))
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, "ticket.md"), []byte("---\nagent: "+name+"\n---\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := newCmd()
+	flagAgent = "true"
+	out := captureStdout(t)
+	err := runNew(nil, strings.NewReader("PLAT-1\nSmall thing\n.\ny\n"))
+	_ = cmd
+	if printed := out(); err == nil || !strings.Contains(printed, "all 4 haiku agents are busy") {
+		t.Errorf("want a full-tier failure, got %v\n%s", err, printed)
+	}
+}
+
+// One-off tasks from the run board have bare numeric keys. Their branch is task-<n>, because
+// <prefix>/<n>-<title> is already a hand-made GitHub-issue branch and would be read both ways.
+func TestNumericTaskKeys(t *testing.T) {
+	tk, err := ParseTicket("10000", "Do a one-off thing", "", "csv")
+	if err != nil {
+		t.Fatalf("refused a numeric key: %v", err)
+	}
+	branch := ticketBranch("kim", tk)
+	if branch != "kim/task-10000-do-a-one-off-thing" {
+		t.Errorf("branch %q", branch)
+	}
+	if key, ok := ticketFromBranch("kim", branch); !ok || key != "10000" {
+		t.Errorf("ticketFromBranch = %q, %v", key, ok)
+	}
+	if _, ok := issueNumberFromBranch("kim", branch); ok {
+		t.Error("a task branch read as a GitHub-issue branch")
+	}
+	if _, ok := ticketFromBranch("kim", "kim/10000-fix"); ok {
+		t.Error("a GitHub-issue branch read as a task")
+	}
+	link, err := ticketLink(Config{JiraURL: "https://x.atlassian.net"}, "10000")
+	if err != nil || link != "" {
+		t.Errorf("a task has no Jira issue to link, got %q %v", link, err)
+	}
+	if got := string(withFixes([]byte("Body.\n"), link)); got != "Body.\n" {
+		t.Errorf("added a Fixes line with no link: %q", got)
+	}
+}

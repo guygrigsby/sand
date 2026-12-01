@@ -1,9 +1,62 @@
 # Moving work: `status`, `issue create`, `new`, `up`, `shot`
 
+## No PR named: every branch on the box
+
+With no PR or branch named, `status`, `sign`, `up`, `comments pull`/`push`, `ci pull`, `pr review`
+and `pr create` work on every branch checked out on the box: the primary checkout's and each
+linked worktree's, skipping a detached HEAD and the protected branches. One ssh call lists the
+checkouts (`git worktree list`) and one `gh pr list --repo` call matches each branch to its open
+PR, so the cost does not grow with the number of worktrees. A command that needs a PR skips a
+branch without one.
+
+- **The box decides, not the Mac's current branch.** The commands are bound to keys in Rex, which
+  cannot type a PR number, so the default has to be right with no input. The Mac's branch was the
+  default before, and it is only where the Mac happens to be. Following the box by switching the
+  Mac's branch was the obvious fix and was rejected: it reintroduces the `git switch` that failed
+  on any uncommitted file there, which is what the section below removed, and nothing downstream
+  needs the Mac on the branch.
+- **The pending work picks what each branch gets.** A branch is pulled for only if it has a PR, an
+  agent starts only for pending threads or failing checks, `push` posts only drafted replies, `up`
+  opens a PR only from a finished draft. So acting on every branch never does work nobody queued,
+  and a branch with nothing to do is listed as `nothing` with the reason.
+- **One branch failing never stops the others.** Each runs in turn, and the run ends with a line per
+  branch: `ok`, `nothing` and why, or `FAILED` with the whole error. That error is the instruction,
+  what to fix, then run the same command again, and the rerun redoes only what is left, because
+  signed commits stay put and posted replies are recognised. The exit status is a failure if any
+  branch failed, so a shortcut does not read as a clean run.
+- **Agents run at once; the rest runs in turn.** Pulls and `pr create` ready every branch first, then
+  start all their agents together, each in its own checkout under its own lock, printing through
+  one terminal with every line prefixed by its branch. Signing stays one branch at a time: every
+  run writes refs in one Mac repo and goes through one gpg agent and one pinentry, so in parallel
+  they would fight over both. Replies go out one at a time for GitHub's rate limits (`betweenPosts`).
+- **`--yes` answers only for branches with an open PR.** Those are work the operator is already in
+  a loop with. A branch without one is something the box put forward, and the box is where an
+  agent with its own git config runs. So `sign` shows its diffstat and asks, and `up` shows the
+  PR's title and the start of its body and asks before signing it, whatever `--yes` says. Before
+  this, the default branch was the Mac's own and the operator had chosen it; a security review
+  of the fan-out found that `--yes --push` would sign and publish a branch nobody had looked at.
+- **Box-reported names are checked where they enter.** A branch name from the box reaches git argv
+  on the Mac, and a box can create `refs/heads/--tags`: as a fetch argument it imported every
+  box tag. A name `git check-ref-format --branch` refuses is skipped with a warning. A branch that
+  heads two open PRs fails and names both, since acting on either would post one's replies on the
+  other. A PR list as long as its limit fails too, because a branch whose PR fell off the end
+  would look like one with no PR, and `up` would open a second.
+- **Each branch keeps its own "Proceed?" prompt.** It is an attestation over that branch's
+  diffstat (`docs/signing.md`), so one prompt for the whole run would ask the operator to vouch for
+  diffs it did not show. One reader of stdin is shared across them, because a reader per prompt
+  reads ahead and swallows the next answer.
+- **A box that does not answer stops the run.** ssh exiting 255 (it never reached the box) is
+  retried three times with backoff, then stops with the `ssh <host> true` that reproduces it. The
+  named-PR lookup below falls back to the primary checkout instead, but here a silent fallback
+  would quietly drop every worktree's branch from the run.
+- **Stacked branches are not handled.** Signing a branch rewrites commits another box branch may
+  be built on, and that one would then carry unsigned copies the lineage check does not look for.
+  Until that is built, keep branches independent of each other.
+
 ## Which box checkout: the branch picks it
 
 Box commands find the box checkout from the branch. The branch comes from the PR, the named
-branch or the Mac's current branch. One ssh call runs `git worktree list` in the box's repo
+branch or the box's checkout list above. One ssh call runs `git worktree list` in the box's repo
 checkout (`--repo-dir`, default `~/projects/<repo>`). A linked worktree on that branch supplies the
 agent directory, import URL, receive checks and return push. Otherwise the primary checkout does.
 
@@ -13,8 +66,11 @@ time, so the branch already names the directory. Two flags with one meaning (`--
 `--worktree`) also had to be mutually exclusive. Revisit this if a box ever needs one branch in two
 checkouts, which git refuses without `--force`.
 
-A box that cannot answer the lookup gets the primary checkout. The next step talks to the same
-host and reports the failure with more context than the lookup has.
+A box that answers without a usable list gets the primary checkout, and the next step reports the
+failure with more context than the lookup has. A box that never answered (ssh exits 255) is a stop
+for every command that starts an agent or takes a lock: the primary checkout has some other branch
+out, and an agent sent there would work on that one. Signing still falls back, because its import
+over the same host stops before anything is rewritten.
 
 Signing never switches the Mac's branch. A named branch that differs from the current one is signed
 in its existing local worktree or in a temporary checkout. Unrelated local branches and uncommitted
@@ -22,8 +78,8 @@ files stay intact. Sand removes temporary checkouts after the run. A dirty one s
 warning, so recovery cannot discard files. Before this, `sand up` from another branch switched the
 Mac checkout and failed on any uncommitted file there.
 
-The repo lock stays shared because worktrees share Git refs and PR files. Separate locks would
-permit concurrent edits to the same drafts.
+Each linked worktree has its own agent lock and the primary checkout keeps the repo's, so agents in
+different worktrees run at once (`docs/review.md` has why that is still safe).
 
 ## Where the work is: `sand status [pr]`
 
@@ -88,26 +144,76 @@ consumes it. With a brief it only previews the agent and publication steps.
 
 The box still gets no GitHub credential. Its agent only writes the draft file; authenticated
 publication stays on the Mac with every other GitHub write. Creating the issue does not start
-work on it or create branches. `sand new <number>` remains that separate, explicit move.
+work on it or create branches. `sand new` is the move that starts work, from Jira tickets.
 
-## Starting an issue: `sand new <issue-number>`
+## Starting tickets: `sand new [tickets.csv]`
 
-`new` asks `gh` for the issue, derives `<branch_prefix>/<number>-<lowercase-title>`, fetches the configured
-base and creates that branch in both the Mac checkout and `~/projects/<repo>` on the box. Both
-checkouts must be clean and the branch must not exist. It writes the issue title, URL and body to
-`<remote_dir>/<owner>/<repo>/issue-<n>/issue.md`; that directory is the durable handoff for
-brainstorming and later holds `pr-description.md`.
+`new` reads Jira tickets from a CSV export, or one ticket at the prompt: the key, the summary,
+then the description until Ctrl-D. For each ticket it adds a worktree on the box at
+`~/projects/<repo>-worktrees/<key>` on the branch `<branch_prefix>/<key>-<summary>`, from a fresh
+fetch of the base. It writes `<remote_dir>/<owner>/<repo>/tickets/<key>/ticket.md`, the ticket
+plus its assignment, and names an agent after a creature of Daevabad, the first name free. Then
+every work agent starts at once, each a unit in its own worktree (`docs/review.md`). An agent
+that finishes writes `pr-title.txt` and `pr-description.md` beside `ticket.md`, and `sand up`
+opens each as a draft PR. The model and its decisions: `docs/specs/tickets.md`, `docs/adr/0001`.
 
-The Mac branch exists so `sand up` has an unambiguous current issue before signing imports the
-box commits. Creating a ref is bookkeeping, not source editing.
+- **The CSV is read by header name**, `Issue key`, `Summary` and `Description`, so column order
+  and every other column stay Jira's business. Jira repeats some headers; the first wins. One bad
+  row fails the whole file and names the row: a batch half imported is harder to reason about
+  than fixing one line and running it again.
+- **`sand new --inbox` takes the CSVs the run board left on the box, for every repo, from
+  anywhere.** It reads every `<remote_dir>/<owner>/<repo>/inbox/`, and the repo comes from that
+  path, not from the checkout it runs in. It used to read only the current checkout's inbox, so an
+  aperture upload sat unseen while it ran in sand's checkout. That happened twice, and each time
+  the message said only "nothing waiting". The run board writes one inbox per repo, so its consumer
+  reads all of them, one file at a time. It first claims every waiting file by renaming it
+  `F.taking`, which the page will not edit, so `done/` records exactly what was asked about. Then
+  it lists the tickets, asks, assigns, and moves the file to `done/`. A declined file, or one that does not parse, moves to
+  `rejected/` with `F.error` saying why. The file moves only after its tickets are assigned, so a
+  run that dies leaves it waiting, and the rerun skips keys already assigned. A symlinked owner,
+  repo or inbox directory is skipped with a warning, so one upload cannot start agents in another
+  repo's checkout, and one bad directory does not stop the other repos.
+  `docs/specs/tickets.md` has the layout the page writes.
+- **Triage proposes each ticket's model before you are asked.** A Haiku pass per ticket, all at
+  once and with every tool off, answers `opus`, `sonnet` or `haiku` and a reason. The
+  confirmation shows them, and `y <key>=<tier>` overrides one. A ticket goes to the first free
+  agent of its tier. The roster is twelve agents, four per tier, each bound to its tier for every
+  run (`roster.go`, ADR 0002), so a full tier fails that ticket and says so. Triage that fails
+  falls back to `sonnet` rather than refusing the ticket. A typed ticket's description ends at a
+  line holding only a dot, so the confirmation can still be read after it.
+- **A CSV's tickets are listed and asked about before anything is assigned.** A CSV can come
+  from the box's inbox, which any agent there can write, and every ticket becomes an agent's
+  prompt. A ticket typed at the prompt is not asked about: the operator just wrote it.
+- **A withdrawn key is refused, not reassigned.** Its worktree, branch and `tickets/<key>/` stay on
+  the box after the withdrawal, and may hold work worth keeping. Assigning over them would fail at
+  the worktree, or leave the new `ticket.md` beside the old `withdrawn.md`, a fresh assignment that
+  reads as withdrawn. The refusal prints the commands that clear all three, which deletes that
+  agent's work.
+- **A ticket's PR ends with `Fixes <jira_url>/browse/<key>`**, added by `up` when it opens the PR
+  rather than by the agent (`docs/config.md`).
+- **A task's key is a bare number**, for one-off work written on the run board with no Jira issue.
+  Its branch is `<prefix>/task-<n>-<summary>`, because `<prefix>/<n>-<title>` is already a
+  hand-made GitHub-issue branch, and `up` would read a bare number both ways. Its PR gets no
+  Fixes line, and `jira_url` is only needed once a batch holds a Jira key.
+- **A key already assigned is skipped**, and so is its agent's name. A ticket is assigned while
+  `tickets/<key>/ticket.md` exists without a `withdrawn.md` beside it. Running the same CSV twice
+  starts nothing twice.
+- **The worktree path is absolute** (`$HOME/projects/...`), because git records the path as it
+  was given and a linked worktree's agent lock is named from that record. A `~` form would name
+  one tree's lock two ways.
+- **Nothing happens on the Mac.** `new` used to create the branch on the Mac too, and switch the
+  box's primary checkout, which allowed one issue at a time and failed on any uncommitted file.
+  Every command now finds branches from the box, so the Mac needs none of it.
+- **It replaced `sand new <issue-number>`**, the GitHub-issue form. A branch made by hand as
+  `<prefix>/<n>-<title>` still opens from `issue-<n>/`.
 
-- **The prefix is config, and it is required.** It was `guy/`, written into both `issueBranch` and `issueNumberFromBranch`, which is the one thing in here that could not work for a second person: their `sand new` named a branch after somebody else, and then their `sand up` could not find the issue number in a branch they had named themselves. Defaulting it to `$USER` made the same break quieter: one Mac branched as `guygrigsby/...` while the branches were actually `guy/...`, and `up` could not read its own handoff. So `init` asks, `new` and `up` refuse an unset prefix, and one implementation reads and writes it (`branchPrefix`), so the name `new` creates is by construction the name `up` parses.
+- **The prefix is config, and it is required.** It was `guy/`, written into both the branch `new` made and `issueNumberFromBranch`, which is the one thing in here that could not work for a second person: their `sand new` named a branch after somebody else, and then their `sand up` could not find the issue number in a branch they had named themselves. Defaulting it to `$USER` made the same break quieter: one Mac branched as `guygrigsby/...` while the branches were actually `guy/...`, and `up` could not read its own handoff. So `init` asks, `new` refuses an unset prefix, `up` treats no branch as an issue's without one, and one implementation reads and writes it (`branchPrefix`), so the name `new` creates is by construction the name `up` parses.
 
 ## Creating a PR: `sand pr create`
 
-`pr create` closes the gap between finished code on the box and prose GitHub can open. It works from any current branch with no open PR. The configured agent starts in the box checkout under the same repo lock as review and CI agents, reads the full branch diff and commit history and uses the voice skill's `pr-description` register: `~/.claude/voice/rules.md`, `~/.claude/voice/voice.md` and matching corpus samples. A branch named for an issue also gets its existing `issue.md`; other branches need no issue. The agent writes a one-line `pr-title.txt` and byte-preserved GitHub Markdown to `pr-description.md` under the repo's sand directory. Code fences need no transport encoding or parsing because the body stays a file through `gh pr create --body-file`.
+`pr create` closes the gap between finished code on the box and prose GitHub can open. It starts one agent for every box branch with no open PR and commits over the base, all at once, each in its branch's checkout under that checkout's lock. Each reads the full branch diff and commit history and uses the voice skill's `pr-description` register: `~/.claude/voice/rules.md`, `~/.claude/voice/voice.md` and matching corpus samples. A branch named for an issue also gets its existing `issue.md`; other branches need no issue. The agent writes a one-line `pr-title.txt` and byte-preserved GitHub Markdown to `pr-description.md` under `issue-<n>/` for an issue's branch, else `pr-draft/<branch>/`. That second directory used to be one `pr-draft/` per repo, which two branches without issues would have overwritten for each other. Code fences need no transport encoding or parsing because the body stays a file through `gh pr create --body-file`.
 
-Once the files exist, it runs the same safe publish path as `up`: sign, push, open through `gh` on the Mac and ask GitHub to verify every commit. An existing PR is a stop. A missing title, multiline title, missing body or failed agent is also a stop before publication. `--dry-run` starts no agent and changes nothing. Generated prose cannot be previewed before it exists, so it reports the agent and publish steps it would run.
+It publishes nothing. It used to sign, push and open the PR straight after the agent wrote, which was fine for one branch the operator was looking at and is wrong for every branch at once: opening a PR is public and notifies reviewers, and a stray worktree with commits would get one. The draft is the intent instead. The operator reads the drafts, deletes any branch's that should not open, and `sand up` opens a PR for each one left. A branch that already has a draft keeps it, since it may have been edited; deleting it is how to draft again. A branch with no commits over the base is skipped, because `up` would open a PR with nothing in it. An agent that exits without writing a draft is a failure for that branch. `--dry-run` starts no agent and changes nothing.
 
 ## Starting a review: `sand pr review [pr]`
 
@@ -148,9 +254,12 @@ step verified before the next runs and printed so a watching human can check it:
    always the signing key missing from the GitHub account, so the error says that.
 4. `replies`: `comments push`.
 
-If the current branch has no open PR, its name must be `<branch_prefix>/<issue>-...`. After steps 1 and 2,
-`up` reads `issue-<n>/pr-description.md` from the box and opens the PR with the issue title. It
-then runs the same GitHub signature verification. A missing description stops the run. `push`
+A box branch with no open PR is opened only from a draft, before anything is signed: `issue-<n>/`
+when the branch is `<branch_prefix>/<issue>-...` (the title falls back to the issue's), else
+`pr-draft/<branch>/`. After steps 1 and 2 it opens the PR and runs the same GitHub signature
+verification. A branch with no draft is listed as `nothing`, not a failure: a worktree mid-work is
+normal. Step 4 with no review pulled says so rather than failing, because a round of CI fixes alone
+has no threads. `push`
 is an alias for `up` so both entry points have the same ordering and checks.
 
 Flags: `--pr`, `--remote`, `--base`, `-y/--yes`, `--allow-other-authors`, `--dry-run`. The dry run covers all four steps

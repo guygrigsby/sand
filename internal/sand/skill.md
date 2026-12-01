@@ -31,11 +31,11 @@ things follow, and both are on you:
   stops the round with a named file rather than halfway through. Untracked files do not count, so
   a build artifact is not a problem. Nothing else about receiving the push is yours to arrange:
   `receive.denyCurrentBranch` is set from the Mac when it is missing.
-- **Stay on the branch you were given, and say which one it is when you report.** The branch
-  this checkout has out is what a bare `sand sign` on the Mac takes the round to be about, and
-  it refuses to guess when the Mac is on a different one, naming both. Switching away here to
-  look at something else and leaving it switched is what causes that. If you do have to end on
-  another branch, the last thing you say should be which.
+- **Stay on the branch you were given, and say which one it is when you report.** With no PR
+  named, every Mac command works on the branches the box's checkouts have out, so the branch
+  this checkout is on is the work the Mac signs, pushes and opens. A checkout left on some other
+  branch you switched to for a look gets that branch signed and published instead. If you do have
+  to end on another branch, the last thing you say should be which.
 - **Never try to fix a hash mismatch by hand.** No rebase, no amend, no reset onto an older
   commit, and no branch built on what the branch used to be. Copies of commits that are already
   signed and on the remote are the failure this arrow exists to prevent, and the Mac refuses to
@@ -45,11 +45,12 @@ things follow, and both are on you:
   refuses automatic repair when published commits have no matching copies in the imported
   history. Preserve the published commits and add the intended changes on top.
 
-Linked worktrees work without setup. The Mac finds the worktree for the PR's branch with
-`git worktree list` in `~/projects/<repo>`. Pull starts the agent there, and signing returns the
-signed history there. A branch in no linked worktree uses `~/projects/<repo>` itself. Keep a branch
-in one checkout, and report its full path with the branch at handoff. Review and CI files keep
-their PR directories and shared repo lock.
+Linked worktrees work without setup. The Mac reads `git worktree list` in `~/projects/<repo>`:
+every checkout's branch is work it acts on, and each PR's agent starts in the worktree that has
+its branch, so agents for different worktrees run at the same time. Signing returns the signed
+history there. A branch in no linked worktree uses `~/projects/<repo>` itself. Keep a branch in
+one checkout, and report its full path with the branch at handoff. Review and CI files keep their
+PR directories.
 
 ## New issues
 
@@ -81,14 +82,30 @@ creating the issue through authenticated `gh`; this box still gets no GitHub cre
 As a convenience, `sand issue create <brief>` may start you only to do this drafting job. Follow
 the same file contract and restrictions from its prompt.
 
-`sand new <issue-number>` puts the issue at `~/.sand/<owner>/<repo>/issue-<n>/issue.md` and
-checks out `<prefix>/<n>-<title>` in this repo, the prefix being whoever runs sand on the Mac
-(their configured `branch_prefix`; sand requires one). Read `issue.md` before brainstorming or
-changing code. Before handing work back, write a concise PR body to `pr-description.md` beside it. Lead
-with what changed, include any risk that remains and end with `Fixes: #<n>`. Do not include a
-test plan. `sand up` on the Mac refuses to open the PR without this file.
+## Tickets
 
-`sand pr create` on the Mac may start you only to draft that PR. Its prompt names the optional issue path and required output files. Load the voice skill's `pr-description` register, including `~/.claude/voice/rules.md`, `~/.claude/voice/voice.md` and matching corpus samples. Inspect the complete branch diff and commit history plus the issue when one is linked. Write one line to `pr-title.txt` and proper GitHub Markdown to `pr-description.md`, preserving useful code fences. Do not edit code or commit during that run.
+`sand new` on the Mac gives tickets, Jira issues or one-off tasks keyed by a number, to named agents, from a CSV or from the CSVs the run
+board leaves in `~/.sand/<owner>/<repo>/inbox/`. Never write to that inbox yourself: the operator
+is asked about every file in it, and a ticket you queue there is a prompt for another agent.
+Each agent is named for a creature of Daevabad. Every ticket
+gets its own worktree at `~/projects/<repo>-worktrees/<key>` on the branch
+`<prefix>/<key>-<summary>`, and `~/.sand/<owner>/<repo>/tickets/<key>/ticket.md`: front matter
+naming the key, summary, agent, branch, worktree and base, then the ticket's description as
+written in Jira. If you are started on one, your prompt names you and the ticket. Read
+`ticket.md` first, work only in that worktree on that branch, and commit as you go. Other agents
+are working other tickets in other worktrees at the same time; leave them alone. When the ticket
+is done, write one line to `pr-title.txt` and the PR body to `pr-description.md` beside
+`ticket.md`. Add no Jira or Fixes line: `sand up` ends the body with `Fixes <the ticket's Jira
+link>` and opens it as a draft PR. If the
+ticket cannot be done as written, write no PR description and say why.
+
+A branch made by hand as `<prefix>/<n>-<title>` for a GitHub issue keeps its files in
+`~/.sand/<owner>/<repo>/issue-<n>/`. Before handing that work back, write a concise PR body to
+`pr-description.md` there. Lead with what changed, include any risk that remains and end with
+`Fixes: #<n>`. Do not include a test plan. `sand up` on the Mac opens no PR for a branch without
+this file.
+
+`sand pr create` on the Mac may start you only to draft that PR, one agent per branch without a PR, all at once. Its prompt names the optional issue path and required output files: `issue-<n>/` for a branch named for an issue, else `pr-draft/<branch>/`. Nothing is opened until the user has read the draft and runs `sand up`. Load the voice skill's `pr-description` register, including `~/.claude/voice/rules.md`, `~/.claude/voice/voice.md` and matching corpus samples. Inspect the complete branch diff and commit history plus the issue when one is linked. Write one line to `pr-title.txt` and proper GitHub Markdown to `pr-description.md`, preserving useful code fences. Do not edit code or commit during that run.
 
 ## Writing a new PR review
 
@@ -166,13 +183,16 @@ slot. Read the earlier reply in the conversation before drafting the next one.
 
 `sand comments pull` and `sand ci pull` start an agent here as soon as they have written the
 files, in the repo checkout the PR is about (`~/projects/<repo>`), with a prompt naming the
-directory. If that is you, nobody is watching the terminal: work every pending item, then finish
+directory. You run as a `systemd --user` unit, with your output in
+`~/.sand/<owner>/<repo>/runs/<id>/log`, so you keep going when the Mac disconnects. If that is
+you, nobody is watching the terminal: work every pending item, then finish
 by saying which you dealt with and which you left and why. The Mac reads the files back and
 prints that list either way. Nothing changes about the loops below; a human who ran
 `pull --no-agent` and then asked you the same thing gets the same work.
 
 You hold a lock on that checkout for as long as you run (`flock` on
-`~/.sand/locks/<repo>.lock`). Comment pull, CI pull and comment push hold the same lock while
+`~/.sand/locks/<repo>.lock` for the primary checkout, `<repo>@<worktree path>.lock` for a linked
+worktree, since each is its own tree). Comment pull, CI pull and comment push hold the same lock while
 syncing files, including `--no-agent` pulls. They refuse while you are working, so finish what
 you were given and stop rather than staying open. An agent started manually should hold this
 same lock while editing the review or CI files.

@@ -2,18 +2,25 @@ package sand
 
 // Starting the agent is the point of pull: the files are useless until something on the box
 // reads them, and making a human ssh in to type the same prompt every time is the part of
-// the loop that gets skipped. So pull holds one ssh open, runs the agent in the checkout on
-// the box, and streams what it does back here. The tunnel is the status channel.
+// the loop that gets skipped. So pull starts the agent as a unit in the checkout on the box,
+// and streams its log back here while it runs.
 
 import (
 	"bufio"
+	"cmp"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 // agentCommand is what the box runs, minus the prompt, which is appended as one argument:
@@ -24,12 +31,15 @@ import (
 // `sand config set harness pi` / `sand config set model <id>` moves it; `pull --agent '<cmd>'`
 // bypasses the table entirely for a one-off. Anything the agent prints that is not a
 // stream-json event is passed through as is, so a non-Claude harness still reports.
-func agentCommand(cfg Config) ([]string, error) {
+//
+// The session id is given in advance rather than read back from the output, so a run can be
+// resumed by what run.md recorded whatever the harness printed.
+func agentCommand(cfg Config, session string) ([]string, error) {
 	h, err := findHarness(cfg.Harness)
 	if err != nil {
 		return nil, err
 	}
-	argv := append([]string(nil), h.run...)
+	argv := append(append([]string(nil), h.run...), h.sessionFlag, session)
 	if cfg.Model == "" {
 		return argv, nil
 	}
@@ -46,6 +56,11 @@ type AgentRun struct {
 	Lock    string   // lockfile on the box, held for the whole run
 	Command []string // agent argv, prompt appended
 	Prompt  string
+	Kind    string // what the run is for: review, ci, description, issue
+	Session string // the session id the harness was given; empty for an --agent command
+	Unit    string // the systemd unit, unique on the box
+	RunDir  string // where run.md, log and end.md live on the box
+	Ticket  string // the Jira key of the assignment the run works, empty for none
 	Out     io.Writer
 }
 
@@ -68,88 +83,147 @@ const (
 // command fails. Named so the switch below can say what it means instead of printing 69.
 const exitFlockExec = 69
 
-// remotePath is prepended to PATH on the box before anything is looked up. `ssh box '<cmd>'`
-// runs a non-interactive, non-login shell, which on a zsh box means .zshrc is never sourced and
-// PATH is whatever the shell compiles in: /bin:/usr/bin and friends. Every agent CLI installs
-// itself under $HOME, so without this the harness is invisible over ssh however well it works
-// in a terminal there. A guess at the standard three, not a fix for every layout; the pre-flight
-// below says so plainly when it is not enough.
-const remotePath = `PATH="$HOME/.local/bin:$HOME/bin:$HOME/go/bin:$PATH"`
+// Exit codes run.sh adds once the run is a unit: no user manager to start one in, and the three
+// ways a run ends without the harness's own status.
+const (
+	exitNoSystemd = 115
+	exitStopped   = 120
+	exitLost      = 121
+	exitKilled    = 122
+	exitWatching  = 123 // the watching stopped and the unit is still going
+)
 
-// RunAgent runs the agent on the box with the pulled threads to work on, streaming its
-// output. It blocks until the agent exits.
+// errStillRunning is a run whose watching ended before the run did: not a failure.
+var errStillRunning = errors.New("still running")
+
+// runScript is run.sh, sent on stdin with every call so the box has nothing installed.
+//
+//go:embed run.sh
+var runScript string
+
+// RunAgent starts the agent on the box as a systemd --user unit, then streams its log until the
+// unit ends. The unit is what makes the run outlive this process: Ctrl-C here, a closed Rex
+// session or a dropped ssh stops the watching, not the agent.
 //
 // Under flock, because two agents in one checkout is corruption, not a race to lose: they edit
 // the same working tree, commit over each other and answer the same thread file twice. And it
 // is easy to cause. `pull` is one command per PR, two PRs share a repo, and the operator who
 // thinks a run has stalled re-runs it, which is exactly what every message in this tool tells
-// them to do.
+// them to do. The unit holds the lock for its whole life, so a run nobody watches still holds it.
 func RunAgent(r AgentRun) error {
 	if len(r.Command) == 0 {
 		return fmt.Errorf("no agent command: set the harness with `sand config set harness <name>`")
 	}
-	if r.Lock == "" {
-		return fmt.Errorf("no lockfile named for the agent run") // caller bug, not an operator's
+	if r.Lock == "" || r.RunDir == "" || r.Unit == "" {
+		return fmt.Errorf("no lockfile, run directory or unit named for the agent run") // caller bug
 	}
-
-	quoted := make([]string, 0, len(r.Command)+1)
-	for _, f := range append(append([]string(nil), r.Command...), r.Prompt) {
-		quoted = append(quoted, shellQuote(f))
+	if err := writeRunFile(r); err != nil {
+		return err
 	}
-	// One remote line. Fail loudly if the checkout is not where we think, since an agent
-	// started in the wrong directory edits the wrong tree, and fail closed if there is no
-	// flock: running unlocked is the thing being prevented. The harness is checked here too,
-	// before the lock, because flock's own answer to a binary it cannot exec is an exit code
-	// this side cannot tell apart from anything else and a message that mentions flock.
-	lock := remoteQuote(r.Lock)
-	remote := fmt.Sprintf("%s; "+
-		"command -v flock >/dev/null 2>&1 || "+
-		"{ echo \"sand: no flock on $(hostname); install util-linux\" >&2; exit %d; }; "+
-		"command -v %s >/dev/null 2>&1 || "+
-		"{ echo \"sand: %s is not on PATH over ssh on $(hostname) (PATH=$PATH)\" >&2; exit %d; }; "+
-		"mkdir -p %s 2>/dev/null; "+
-		"cd %s 2>/dev/null || { echo \"sand: no checkout at %s on $(hostname)\" >&2; exit %d; }; "+
-		"exec flock -n -E %d %s %s",
-		remotePath,
-		exitNoFlock,
-		quoted[0], r.Command[0], exitNoHarness,
-		remoteQuote(path.Dir(r.Lock)),
-		remoteQuote(r.Dir), r.Dir, exitNoCheckout,
-		exitLocked, lock, strings.Join(quoted, " "))
+	start := []string{"sh -s -- start", shellQuote(r.Unit), remoteQuote(r.Dir), remoteQuote(r.RunDir), remoteQuote(r.Lock),
+		shellQuote(cmp.Or(r.Ticket, "-"))}
+	for _, a := range append(append([]string(nil), r.Command...), r.Prompt) {
+		start = append(start, shellQuote(a))
+	}
+	cmd := exec.Command(sshBin(), r.Host, strings.Join(start, " "))
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(runScript), r.Out, r.Out
+	if err := cmd.Run(); err != nil {
+		if exitCode(err) == 255 {
+			return fmt.Errorf("lost the ssh connection to %s while starting the agent, so it may not be running; "+
+				"ssh %s systemctl --user status %s says: %w", r.Host, r.Host, r.Unit, err)
+		}
+		return runError(r, err)
+	}
+	fmt.Fprintf(r.Out, "running on %s as %s; Ctrl-C stops watching, not the agent "+
+		"(log: %s/log; to stop it: ssh %s systemctl --user stop %s)\n", r.Host, r.Unit, r.RunDir, r.Host, r.Unit)
 
-	cmd := exec.Command(sshBin(), r.Host, remote)
-	stdout, err := cmd.StdoutPipe()
+	follow := exec.Command(sshBin(), r.Host, "sh -s -- follow "+shellQuote(r.Unit)+" "+remoteQuote(r.RunDir))
+	follow.Stdin, follow.Stderr = strings.NewReader(runScript), r.Out
+	stdout, err := follow.StdoutPipe()
 	if err != nil {
 		return err
 	}
-	cmd.Stderr = r.Out
-	if err := cmd.Start(); err != nil {
+	if err := follow.Start(); err != nil {
 		return fmt.Errorf("ssh %s: %w", r.Host, err)
 	}
 	streamAgent(stdout, r.Out)
-	if err := cmd.Wait(); err != nil {
-		switch exitCode(err) {
-		case exitLocked:
-			return fmt.Errorf("an agent is already working in %s:%s (lock %s); "+
-				"let it finish, or re-run with --no-agent and talk to that one",
-				r.Host, r.Dir, r.Lock)
-		case exitNoFlock:
-			return fmt.Errorf("cannot lock %s:%s, so no agent was started", r.Host, r.Dir)
-		case exitNoHarness:
-			return fmt.Errorf("%s is not on PATH over ssh on %s, so no agent was started: "+
-				"an ssh command gets none of an interactive shell's PATH, so put it in "+
-				"~/.zshenv or ~/.profile there, or link it into ~/.local/bin, or point "+
-				"`sand config set harness <name>` at one that is installed",
-				r.Command[0], r.Host)
-		case exitFlockExec:
-			// The pre-flight found it, so this is the binary itself: no execute bit, a bad
-			// interpreter line, the wrong architecture. flock's own message is on stderr.
-			return fmt.Errorf("%s is on %s but could not be started (see the flock message above)",
-				r.Command[0], r.Host)
-		}
-		return fmt.Errorf("agent on %s: %w", r.Host, err)
+	return runError(r, follow.Wait())
+}
+
+// runRecord is run.md's front matter: what was started, so a later reader can resume it.
+type runRecord struct {
+	Kind      string `yaml:"kind"`
+	Command   string `yaml:"command"`
+	Session   string `yaml:"session"`
+	Unit      string `yaml:"unit"`
+	Checkout  string `yaml:"checkout"`
+	Ticket    string `yaml:"ticket,omitempty"`
+	StartedAt string `yaml:"started_at"`
+}
+
+// writeRunFile puts run.md in the run's directory before the unit starts, so no run exists
+// without its record.
+func writeRunFile(r AgentRun) error {
+	fm, err := yaml.Marshal(runRecord{
+		Kind: r.Kind, Command: strings.Join(r.Command, " "), Session: r.Session, Unit: r.Unit,
+		Checkout: r.Dir, Ticket: r.Ticket, StartedAt: time.Now().UTC().Format(time.RFC3339),
+	})
+	if err != nil {
+		return err
 	}
-	return nil
+	dir, err := os.MkdirTemp("", "sand-run-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	if err := os.WriteFile(filepath.Join(dir, "run.md"), []byte("---\n"+string(fm)+"---\n\n"+r.Prompt+"\n"), 0o644); err != nil {
+		return err
+	}
+	return sendDir(r.Host, dir, r.RunDir)
+}
+
+// runError turns run.sh's exit status into what the operator can do about it.
+func runError(r AgentRun, err error) error {
+	if err == nil {
+		return nil
+	}
+	switch exitCode(err) {
+	case exitLocked:
+		return fmt.Errorf("an agent is already working in %s:%s (lock %s); "+
+			"let it finish, or re-run with --no-agent and talk to that one",
+			r.Host, r.Dir, r.Lock)
+	case exitNoCheckout:
+		return fmt.Errorf("no checkout at %s:%s, so no agent was started", r.Host, r.Dir)
+	case exitNoFlock:
+		return fmt.Errorf("cannot lock %s:%s, so no agent was started", r.Host, r.Dir)
+	case exitNoHarness:
+		return fmt.Errorf("%s is not on PATH over ssh on %s, so no agent was started: "+
+			"an ssh command gets none of an interactive shell's PATH, so put it in "+
+			"~/.zshenv or ~/.profile there, or link it into ~/.local/bin, or point "+
+			"`sand config set harness <name>` at one that is installed",
+			r.Command[0], r.Host)
+	case exitNoSystemd:
+		return fmt.Errorf("%s has no systemd user manager to run the agent in (message above); "+
+			"on the box: loginctl enable-linger $USER", r.Host)
+	case exitFlockExec:
+		// The pre-flight found it, so this is the binary itself: no execute bit, a bad
+		// interpreter line, the wrong architecture. flock's own message is in the log.
+		return fmt.Errorf("%s is on %s but could not be started (see %s/log)", r.Command[0], r.Host, r.RunDir)
+	case exitStopped:
+		return fmt.Errorf("the agent was stopped (unit %s); its log is %s:%s/log", r.Unit, r.Host, r.RunDir)
+	case exitLost:
+		return fmt.Errorf("the agent's unit %s is gone with no end recorded, a reboot or a crash; "+
+			"its log is %s:%s/log", r.Unit, r.Host, r.RunDir)
+	case exitWatching:
+		return fmt.Errorf("%w: stopped watching, and the agent keeps running as %s (log: %s:%s/log)",
+			errStillRunning, r.Unit, r.Host, r.RunDir)
+	case exitKilled:
+		return fmt.Errorf("the agent was killed by a signal (%s:%s/end.md says which)", r.Host, r.RunDir)
+	case 255:
+		return fmt.Errorf("lost the ssh connection to %s; the agent keeps running as %s, log at %s/log: %w",
+			r.Host, r.Unit, r.RunDir, err)
+	}
+	return fmt.Errorf("agent on %s: %w (log at %s/log)", r.Host, err, r.RunDir)
 }
 
 // exitCode is the remote command's status, or -1 when there is none: ssh itself failing, or

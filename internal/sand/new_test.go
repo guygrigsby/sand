@@ -3,30 +3,35 @@ package sand
 import "testing"
 
 // The branch name is the handoff between `new` and `up`: one writes it, the other reads the
-// issue number back out. It was `guy/` in both, compiled in, which is the one thing in here
+// ticket key back out. It was `guy/` in both, compiled in, which is the one thing in here
 // that made the tool refuse to work for anybody else.
-func TestIssueBranchRoundTripsUnderAnyPrefix(t *testing.T) {
-	for _, prefix := range []string{"kim", "guy", "kim/wip", "", "/kim/"} {
-		branch := issueBranch(prefix, 1532, "Instance dormancy: don't leak the fd!")
-		want := branchPrefix(prefix) + "1532-instance-dormancy-don-t-leak-the-fd"
+func TestTicketBranchRoundTripsUnderAnyPrefix(t *testing.T) {
+	tk, err := ParseTicket("PLAT-1532", "Instance dormancy: don't leak the fd!", "", "paste")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, prefix := range []string{"kim", "guy", "kim/wip", "/kim/"} {
+		branch := ticketBranch(prefix, tk)
+		want := branchPrefix(prefix) + "PLAT-1532-instance-dormancy-don-t-leak-the-fd"
 		if branch != want {
-			t.Errorf("issueBranch(%q) = %q, want %q", prefix, branch, want)
+			t.Errorf("ticketBranch(%q) = %q, want %q", prefix, branch, want)
 		}
-		n, ok := issueNumberFromBranch(prefix, branch)
-		if !ok || n != 1532 {
-			t.Errorf("issueNumberFromBranch(%q, %q) = %d, %v", prefix, branch, n, ok)
+		if key, ok := ticketFromBranch(prefix, branch); !ok || key != "PLAT-1532" {
+			t.Errorf("ticketFromBranch(%q, %q) = %q, %v", prefix, branch, key, ok)
 		}
 	}
-
-	// Someone else's branch is not this machine's issue: reading 1532 out of it would send
-	// `up` off to open a PR against a branch it did not make.
-	if _, ok := issueNumberFromBranch("kim", "guy/1532-instance-dormancy"); ok {
-		t.Error("read an issue number out of another prefix's branch")
+	// Someone else's branch is not this machine's ticket.
+	if _, ok := ticketFromBranch("kim", "guy/PLAT-1532-instance-dormancy"); ok {
+		t.Error("read a ticket out of another prefix's branch")
 	}
-	for _, branch := range []string{"kim/main", "kim/no-number-here", "kim/1532", "kim/0-zero"} {
-		if _, ok := issueNumberFromBranch("kim", branch); ok {
-			t.Errorf("%q read as an issue branch", branch)
+	for _, branch := range []string{"kim/main", "kim/PLAT-1532", "kim/plat-1532-lower", "kim/1532-issue"} {
+		if _, ok := ticketFromBranch("kim", branch); ok {
+			t.Errorf("%q read as a ticket branch", branch)
 		}
+	}
+	// A hand-made GitHub issue branch still reads as one.
+	if n, ok := issueNumberFromBranch("kim", "kim/1532-instance-dormancy"); !ok || n != 1532 {
+		t.Errorf("issueNumberFromBranch = %d, %v", n, ok)
 	}
 }
 

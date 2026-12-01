@@ -74,13 +74,29 @@ func FetchChecks(t Target) ([]Check, error) {
 		return nil, fmt.Errorf("decoding gh pr checks output: %w", err)
 	}
 
+	// A workflow that runs on both push and pull_request reports the same check once per event,
+	// on the same commit. That is one check: a failing report wins over a passing one, then the
+	// later run, because a file per event would have the agent fix one failure twice.
 	checks := make([]Check, 0, len(got))
+	at := map[string]int{}
 	for _, c := range got {
-		checks = append(checks, Check{
+		check := Check{
 			Name: c.Name, Workflow: c.Workflow, Bucket: c.Bucket, State: c.State,
 			Link: c.Link, Description: c.Description, CompletedAt: c.CompletedAt,
 			RunID: actionsRun(c.Link),
-		})
+		}
+		key := checkKey(c.Workflow, c.Name)
+		i, seen := at[key]
+		if !seen {
+			at[key] = len(checks)
+			checks = append(checks, check)
+			continue
+		}
+		if old := checks[i]; old.Failed() != check.Failed() && old.Failed() ||
+			old.Failed() == check.Failed() && old.CompletedAt > check.CompletedAt {
+			continue
+		}
+		checks[i] = check
 	}
 	return checks, nil
 }

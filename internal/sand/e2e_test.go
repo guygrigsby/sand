@@ -59,7 +59,13 @@ case "$*" in
   *"user/ssh_signing_keys"*) cat "${GH_SIGNING_KEYS:-/dev/null}" ;;
   *"user/gpg_keys"*) cat "${GH_GPG_KEYS:-/dev/null}" ;;
   *"api user"*)   echo guy ;;
-  *graphql*)      cat "$GH_FIXTURE" ;;
+  *graphql*)
+    # One fixture per PR when a test has several: GH_FIXTURE_<n>, else the shared one.
+    f=$GH_FIXTURE
+    for a in "$@"; do
+      case "$a" in number=*) eval "f=\${GH_FIXTURE_${a#number=}:-\$GH_FIXTURE}" ;; esac
+    done
+    cat "$f" ;;
   *"pr create"*)
     while [ "$1" ]; do
       if [ "$1" = --body-file ]; then cat "$2" > "$GH_PR_BODY"; break; fi
@@ -69,19 +75,11 @@ case "$*" in
     echo 'https://github.com/o/r/pull/42'
     ;;
   *"pr list"*)
-    if [ "$GH_PR_MISSING" = 1 ] && [ ! -e "$GH_CREATED" ]; then echo '[]';
+    if [ -n "$GH_PR_LIST" ]; then cat "$GH_PR_LIST";
+    elif [ "$GH_PR_MISSING" = 1 ] && [ ! -e "$GH_CREATED" ]; then echo '[]';
     else echo '[{"number":42,"url":"https://github.com/o/r/pull/42","title":"Fix the thing","headRefName":"topic","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]'; fi
     ;;
   *"pr view"*)
-    # A bare "pr view" guesses the head repo from the local remotes, and in another repo the box
-    # remote (box:projects/other) reads as owner "projects". Naming the PR or the
-    # repo leaves nothing to guess, so only the bare form fails here.
-    if [ "$GH_BAD_HEAD_GUESS" = 1 ]; then
-      case "$*" in
-        *--repo*) ;;
-        *) echo 'no pull requests found for branch "projects:topic"' >&2; exit 1 ;;
-      esac
-    fi
     if [ "$GH_PR_MISSING" = 1 ] && [ ! -e "$GH_CREATED" ]; then
       echo 'no pull requests found' >&2
       exit 1
@@ -93,6 +91,59 @@ case "$*" in
   *) echo "fake gh: unhandled: $*" >&2; exit 1 ;;
 esac
 `
+
+// fakeSystemdRun stands in for `systemd-run --user`: the command in the background, then
+// ExecStopPost with the variables systemd gives it. Only what run.sh asks of it.
+const fakeSystemdRun = `#!/bin/sh
+while [ $# -gt 0 ]; do
+  case $1 in
+    --unit=*) unit=${1#--unit=} ;;
+    --setenv=*) export "${1#--setenv=}" ;;
+    -p) shift
+      case $1 in
+        WorkingDirectory=*) wd=${1#WorkingDirectory=} ;;
+        StandardOutput=append:*) out=${1#StandardOutput=append:} ;;
+        ExecStopPost=*) post=${1#ExecStopPost=} ;;
+      esac ;;
+    --) shift; break ;;
+  esac
+  shift
+done
+u=$FAKE_SYSTEMD/$unit
+mkdir -p "$u"
+echo active > "$u/state"
+(
+  cd "$wd" || exit 1
+  "$@" >>"$out" 2>&1 &
+  echo $! > "$u/child"
+  wait $!; s=$?
+  if [ -e "$u/stopped" ]; then EXIT_CODE=killed EXIT_STATUS=TERM SERVICE_RESULT=success
+  elif [ $s -eq 0 ]; then EXIT_CODE=exited EXIT_STATUS=0 SERVICE_RESULT=success
+  else EXIT_CODE=exited EXIT_STATUS=$s SERVICE_RESULT=exit-code; fi
+  export EXIT_CODE EXIT_STATUS SERVICE_RESULT
+  eval "$post"
+  echo inactive > "$u/state"
+) </dev/null >/dev/null 2>&1 &
+echo $! > "$u/pid"
+`
+
+// fakeSystemctl answers the systemctl --user questions run.sh asks of the fake units above.
+const fakeSystemctl = `#!/bin/sh
+[ "$1" = --user ] && shift
+case $1 in
+  show-environment) exit 0 ;;
+  show)
+    u=$FAKE_SYSTEMD/$5
+    case $3 in
+      MainPID) if [ "$(cat "$u/state" 2>/dev/null)" = active ]; then cat "$u/pid"; else echo 0; fi ;;
+      ActiveState) cat "$u/state" 2>/dev/null || echo inactive ;;
+    esac ;;
+  stop) u=$FAKE_SYSTEMD/$2; touch "$u/stopped"; kill "$(cat "$u/child")" 2>/dev/null ;;
+esac
+`
+
+// pr42 names the PR every fixture here is, the way a user names one on the command line.
+var pr42 = []string{"42"}
 
 // fakeSSH drops the host argument and runs the command here. It keeps the quoting
 // honest: whatever the real ssh would hand to a remote shell, this hands to a local one.
@@ -157,6 +208,13 @@ func harness(t *testing.T) (remoteBase, ghLog string) {
 		return p
 	}
 	write("bin/gh", fakeGH, 0o755)
+	write("bin/systemd-run", fakeSystemdRun, 0o755)
+	write("bin/systemctl", fakeSystemctl, 0o755)
+	t.Setenv("FAKE_SYSTEMD", filepath.Join(dir, "systemd"))
+	// A test that forgets --agent must not reach the real harness on the machine running it.
+	for _, h := range harnessNames() {
+		write("bin/"+h, "#!/bin/sh\necho 'a test started the real "+h+"; give it --agent' >&2\nexit 99\n", 0o755)
+	}
 	sshPath := write("ssh-shim", fakeSSH, 0o755)
 	fixturePath := write("fixture.json", fixture, 0o644)
 	commitsPath := write("commits.json", signedCommits, 0o644)
@@ -182,6 +240,7 @@ func harness(t *testing.T) (remoteBase, ghLog string) {
 	// Pinned, because it is required: a test that names a branch must not depend on the config
 	// of whoever is running it. A test about the prefix itself sets its own after this.
 	t.Setenv("SAND_BRANCH_PREFIX", "guy")
+	t.Setenv("SAND_JIRA_URL", "https://tailscale.atlassian.net")
 
 	flagHost = "box"
 	flagRemoteDir = remoteBase
@@ -216,66 +275,14 @@ func TestNewRequiresABranchPrefix(t *testing.T) {
 	_, ghLog := harness(t)
 	t.Setenv("SAND_BRANCH_PREFIX", "")
 
-	err := runNew([]string{"42"})
+	err := runNew(nil, strings.NewReader("PLAT-1\nA thing\n"))
 	if err == nil || !strings.Contains(err.Error(), "branch_prefix") {
 		t.Fatalf("want a branch_prefix error, got %v", err)
 	}
-	if b, readErr := os.ReadFile(ghLog); readErr == nil && strings.Contains(string(b), "issue view") {
-		t.Errorf("asked GitHub for an issue before the config was usable:\n%s", b)
+	if b, readErr := os.ReadFile(ghLog); readErr == nil && strings.Contains(string(b), "repo view") {
+		t.Errorf("asked GitHub before the config was usable:\n%s", b)
 	} else if readErr != nil && !os.IsNotExist(readErr) {
 		t.Fatal(readErr)
-	}
-}
-
-func TestUpRequiresABranchPrefix(t *testing.T) {
-	dir, _ := signRepo(t)
-	mustRun(t, dir, "git", "switch", "--quiet", "main")
-	_, ghLog := harness(t)
-	t.Setenv("GH_PR_MISSING", "1")
-	t.Setenv("SAND_BRANCH_PREFIX", "")
-	flagPR = ""
-	mustRun(t, dir, "git", "switch", "--quiet", "-c", "topic")
-
-	_, _, _, err := setupUp(nil)
-	if err == nil || !strings.Contains(err.Error(), "branch_prefix") {
-		t.Fatalf("want a branch_prefix error, got %v", err)
-	}
-	if strings.Contains(read(t, ghLog), "issue view") {
-		t.Errorf("asked GitHub for an issue before the config was usable:\n%s", read(t, ghLog))
-	}
-}
-
-func TestNewCreatesIssueWorkspaceAndBranch(t *testing.T) {
-	dir, remote := signRepo(t)
-	mustRun(t, dir, "git", "switch", "--quiet", "main")
-	remoteBase, _ := harness(t)
-	boxRepo := filepath.Join(os.Getenv("HOME"), "projects", "r")
-	if err := os.MkdirAll(filepath.Dir(boxRepo), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	mustRun(t, filepath.Dir(boxRepo), "git", "clone", "--quiet", remote, boxRepo)
-	flagBase = "main"
-	t.Cleanup(func() { flagBase = "" })
-	// The prefix is whoever is running this, not whoever wrote it. It was `guy/`, compiled in,
-	// so every coworker's `sand new` opened a branch in someone else's name.
-	t.Setenv("SAND_BRANCH_PREFIX", "kim")
-
-	if err := runNew([]string{"42"}); err != nil {
-		t.Fatalf("new: %v", err)
-	}
-
-	branch := "kim/42-fix-the-thing-safely"
-	if got := mustRun(t, dir, "git", "branch", "--show-current"); got != branch {
-		t.Errorf("Mac branch %q, want %q", got, branch)
-	}
-	if got := mustRun(t, boxRepo, "git", "branch", "--show-current"); got != branch {
-		t.Errorf("box branch %q, want %q", got, branch)
-	}
-	issueDir := filepath.Join(remoteBase, "o", "r", "issue-42")
-	for _, want := range []string{"# Fix the thing, safely!", "https://github.com/o/r/issues/42", "The fd leaks."} {
-		if got := read(t, filepath.Join(issueDir, "issue.md")); !strings.Contains(got, want) {
-			t.Errorf("issue.md missing %q:\n%s", want, got)
-		}
 	}
 }
 
@@ -482,7 +489,7 @@ func TestPullThenPush(t *testing.T) {
 	remoteBase, ghLog := harness(t)
 	prDir := filepath.Join(remoteBase, "o", "r", "pr-42")
 
-	if err := runPull(nil); err != nil {
+	if err := runPull(pr42); err != nil {
 		t.Fatalf("pull: %v", err)
 	}
 
@@ -529,7 +536,7 @@ func TestPullThenPush(t *testing.T) {
 	}
 
 	// A second pull must not throw that draft away.
-	if err := runPull(nil); err != nil {
+	if err := runPull(pr42); err != nil {
 		t.Fatalf("re-pull: %v", err)
 	}
 	again := read(t, p)
@@ -537,7 +544,7 @@ func TestPullThenPush(t *testing.T) {
 		t.Fatalf("re-pull clobbered the draft:\n%s", again)
 	}
 
-	if err := runPush(nil); err != nil {
+	if err := runPush(pr42); err != nil {
 		t.Fatalf("push: %v", err)
 	}
 	log := read(t, ghLog)
@@ -558,7 +565,7 @@ func TestPullThenPush(t *testing.T) {
 
 	// Pushing again posts nothing.
 	before := len(read(t, ghLog))
-	if err := runPush(nil); err != nil {
+	if err := runPush(pr42); err != nil {
 		t.Fatalf("second push: %v", err)
 	}
 	after := read(t, ghLog)
@@ -613,7 +620,7 @@ func TestPullStartsTheAgentAndReportsBack(t *testing.T) {
 	flagAgent = agent
 	out := captureStdout(t)
 
-	if err := runPull(nil); err != nil {
+	if err := runPull(pr42); err != nil {
 		t.Fatalf("pull: %v", err)
 	}
 
@@ -678,7 +685,7 @@ func TestPullRefusesASecondAgentInTheSameCheckout(t *testing.T) {
 	flagNoAgent, flagAgent = false, agent
 	captureStdout(t)
 
-	err = runPull(nil)
+	err = runPull(pr42)
 	if err == nil {
 		t.Fatal("pull started a second agent in a locked checkout")
 	}
@@ -702,7 +709,7 @@ func TestPullSaysWhenTheHarnessIsMissingOnTheBox(t *testing.T) {
 	flagNoAgent, flagAgent = false, "sand-no-such-harness"
 	captureStdout(t)
 
-	err := runPull(nil)
+	err := runPull(pr42)
 	if err == nil {
 		t.Fatal("pull reported success with no agent binary on the box")
 	}
@@ -730,21 +737,21 @@ func TestPullSaysWhenTheHarnessIsMissingOnTheBox(t *testing.T) {
 // there is nothing to do.
 func TestPullSkipsTheAgentWhenNothingIsPending(t *testing.T) {
 	remoteBase, _ := harness(t)
-	if err := runPull(nil); err != nil {
+	if err := runPull(pr42); err != nil {
 		t.Fatalf("pull: %v", err)
 	}
 	p := filepath.Join(remoteBase, "o", "r", "pr-42", "c-2043881.md")
 	if err := os.WriteFile(p, []byte(read(t, p)+"\nAnswered.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := runPush(nil); err != nil {
+	if err := runPush(pr42); err != nil {
 		t.Fatalf("push: %v", err)
 	}
 
 	flagNoAgent = false
 	flagAgent = filepath.Join(t.TempDir(), "never-runs") // running this would fail
 	out := captureStdout(t)
-	if err := runPull(nil); err != nil {
+	if err := runPull(pr42); err != nil {
 		t.Fatalf("re-pull: %v", err)
 	}
 	if printed := out(); !strings.Contains(printed, "nothing pending") {
@@ -781,7 +788,7 @@ func TestPullReportsAndWorksAReviewWithNoThreads(t *testing.T) {
 
 	flagNoAgent, flagAgent = false, agent
 	out := captureStdout(t)
-	if err := runPull(nil); err != nil {
+	if err := runPull(pr42); err != nil {
 		t.Fatalf("pull: %v", err)
 	}
 
@@ -808,7 +815,7 @@ func TestPullReportsAndWorksAReviewWithNoThreads(t *testing.T) {
 	}
 	flagAgent = filepath.Join(t.TempDir(), "never-runs") // running this would fail
 	out = captureStdout(t)
-	if err := runPull(nil); err != nil {
+	if err := runPull(pr42); err != nil {
 		t.Fatalf("re-pull: %v", err)
 	}
 	if printed := out(); !strings.Contains(printed, "nothing pending") {
@@ -848,29 +855,10 @@ func captureStdout(t *testing.T) func() string {
 	return read
 }
 
-// With no PR argument, the PR comes from the branch checked out on the Mac.
-func TestPullDetectsPRFromBranch(t *testing.T) {
-	remoteBase, ghLog := harness(t)
-	flagPR = ""
-
-	if err := runPull(nil); err != nil {
-		t.Fatalf("pull: %v", err)
-	}
-	// Named repo, named head: the question with no local remote in it. The log is one
-	// argument per line, hence the two.
-	log := read(t, ghLog)
-	if !strings.Contains(log, "\n--head\n") || !strings.Contains(log, "number,title,url,headRefName") {
-		t.Errorf("did not ask gh for the current branch's PR by repo and head:\n%s", log)
-	}
-	if _, err := os.Stat(filepath.Join(remoteBase, "o", "r", "pr-42", "c-2043881.md")); err != nil {
-		t.Errorf("nothing landed for the detected PR: %v", err)
-	}
-}
-
 func TestPullDryRunTouchesNothing(t *testing.T) {
 	remoteBase, _ := harness(t)
 	flagDryRun = true
-	if err := runPull(nil); err != nil {
+	if err := runPull(pr42); err != nil {
 		t.Fatalf("pull: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(remoteBase, "o")); !os.IsNotExist(err) {
@@ -887,7 +875,7 @@ func TestPullDryRunTouchesNothing(t *testing.T) {
 // again. GitHub is now asked what is already on the thread, so the re-run re-marks it.
 func TestPushDoesNotPostTwiceAfterTheMarkingIsLost(t *testing.T) {
 	remoteBase, ghLog := harness(t)
-	if err := runPull(nil); err != nil {
+	if err := runPull(pr42); err != nil {
 		t.Fatalf("pull: %v", err)
 	}
 	prDir := filepath.Join(remoteBase, "o", "r", "pr-42")
@@ -900,7 +888,7 @@ func TestPushDoesNotPostTwiceAfterTheMarkingIsLost(t *testing.T) {
 	if err := os.Chmod(prDir, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	if err := runPush(nil); err != nil {
+	if err := runPush(pr42); err != nil {
 		t.Fatalf("push: %v", err) // a lost marking is a warning now, not a failure
 	}
 	if err := os.Chmod(prDir, 0o700); err != nil {
@@ -917,7 +905,7 @@ func TestPushDoesNotPostTwiceAfterTheMarkingIsLost(t *testing.T) {
 	if err := os.WriteFile(os.Getenv("GH_FIXTURE"), []byte(fixtureWithOurReply), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := runPush(nil); err != nil {
+	if err := runPush(pr42); err != nil {
 		t.Fatalf("re-run: %v", err)
 	}
 	if n := strings.Count(read(t, ghLog), "/replies"); n != 1 {
@@ -931,7 +919,7 @@ func TestPushDoesNotPostTwiceAfterTheMarkingIsLost(t *testing.T) {
 // Refusing to post is the only safe answer when GitHub cannot say what is already there.
 func TestPushRefusesWhenItCannotCheckWhatIsPosted(t *testing.T) {
 	remoteBase, ghLog := harness(t)
-	if err := runPull(nil); err != nil {
+	if err := runPull(pr42); err != nil {
 		t.Fatalf("pull: %v", err)
 	}
 	p := filepath.Join(remoteBase, "o", "r", "pr-42", "c-2043881.md")
@@ -942,7 +930,7 @@ func TestPushRefusesWhenItCannotCheckWhatIsPosted(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := runPush(nil)
+	err := runPush(pr42)
 	if err == nil {
 		t.Fatal("push posted without being able to check for replies already posted")
 	}
@@ -956,7 +944,7 @@ func TestPushRefusesWhenItCannotCheckWhatIsPosted(t *testing.T) {
 
 func TestPushRefusesUnsignedCommits(t *testing.T) {
 	remoteBase, ghLog := harness(t)
-	if err := runPull(nil); err != nil {
+	if err := runPull(pr42); err != nil {
 		t.Fatalf("pull: %v", err)
 	}
 	p := filepath.Join(remoteBase, "o", "r", "pr-42", "c-2043881.md")
@@ -971,7 +959,7 @@ func TestPushRefusesUnsignedCommits(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := runPush(nil)
+	err := runPush(pr42)
 	if err == nil {
 		t.Fatal("push posted replies onto an unsigned branch")
 	}
@@ -991,7 +979,7 @@ func TestPushRefusesUnsignedCommits(t *testing.T) {
 // The preview is worth having before the branch is signed, so --dry-run warns instead.
 func TestPushDryRunWarnsAboutUnsignedCommits(t *testing.T) {
 	remoteBase, ghLog := harness(t)
-	if err := runPull(nil); err != nil {
+	if err := runPull(pr42); err != nil {
 		t.Fatalf("pull: %v", err)
 	}
 	p := filepath.Join(remoteBase, "o", "r", "pr-42", "c-2043881.md")
@@ -1005,7 +993,7 @@ func TestPushDryRunWarnsAboutUnsignedCommits(t *testing.T) {
 	}
 
 	flagDryRun = true
-	if err := runPush(nil); err != nil {
+	if err := runPush(pr42); err != nil {
 		t.Fatalf("dry run refused to preview: %v", err)
 	}
 	if strings.Contains(read(t, ghLog), "/replies") {
@@ -1035,7 +1023,7 @@ func TestPushRepointsTheHashSigningMoved(t *testing.T) {
 		t.Fatalf("signing did not move the commit, so there is nothing to test: %s", recorded)
 	}
 
-	if err := runPull(nil); err != nil {
+	if err := runPull(pr42); err != nil {
 		t.Fatalf("pull: %v", err)
 	}
 	p := filepath.Join(remoteBase, "o", "r", "pr-42", "c-2043881.md")
@@ -1047,7 +1035,7 @@ func TestPushRepointsTheHashSigningMoved(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := runPush(nil); err != nil {
+	if err := runPush(pr42); err != nil {
 		t.Fatalf("push: %v", err)
 	}
 	log := read(t, ghLog)
@@ -1079,7 +1067,7 @@ func TestPushPostsWithoutACommitThatLeftTheBranch(t *testing.T) {
 	mustRun(t, dir, "git", "push", "--quiet", "origin", "topic")
 
 	remoteBase, ghLog := harness(t)
-	if err := runPull(nil); err != nil {
+	if err := runPull(pr42); err != nil {
 		t.Fatalf("pull: %v", err)
 	}
 	p := filepath.Join(remoteBase, "o", "r", "pr-42", "c-2043881.md")
@@ -1088,7 +1076,7 @@ func TestPushPostsWithoutACommitThatLeftTheBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := runPush(nil); err != nil {
+	if err := runPush(pr42); err != nil {
 		t.Fatalf("push: %v", err)
 	}
 	log := read(t, ghLog)
@@ -1112,162 +1100,6 @@ func TestPushAliasesUp(t *testing.T) {
 	}
 }
 
-func TestUpRequiresDescriptionBeforeSigning(t *testing.T) {
-	dir, _ := signRepo(t)
-	mustRun(t, dir, "git", "switch", "--quiet", "-c", "guy/42-fix-the-thing-safely")
-	before := mustRun(t, dir, "git", "rev-parse", "HEAD")
-	harness(t)
-	t.Setenv("GH_PR_MISSING", "1")
-
-	cmd := upCmd()
-	flagPR, flagYes = "", true
-	t.Cleanup(func() { flagYes = false })
-	err := runUp(cmd, nil)
-	if err == nil || !strings.Contains(err.Error(), "pr-description.md") {
-		t.Fatalf("want missing description error, got %v", err)
-	}
-	if after := mustRun(t, dir, "git", "rev-parse", "HEAD"); after != before {
-		t.Errorf("signed before validating the description: %s became %s", before, after)
-	}
-}
-
-func TestPRCreateHasTheAgentDraftThenSignsPushesAndOpens(t *testing.T) {
-	dir, _ := signRepo(t)
-	branch := "guy/pr-create"
-	mustRun(t, dir, "git", "switch", "--quiet", "-c", branch)
-	boxAtURL(t, dir, branch)
-	remoteBase, ghLog := harness(t)
-	issueDir := filepath.Join(remoteBase, "o", "r", "pr-draft")
-	if err := os.MkdirAll(filepath.Join(os.Getenv("HOME"), "projects", "r"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(issueDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	agent := filepath.Join(t.TempDir(), "draft-pr")
-	agentPrompt := filepath.Join(t.TempDir(), "agent-prompt")
-	if err := os.WriteFile(agent, []byte(`#!/bin/sh
-printf '%s\n' "$@" > "$PR_PROMPT"
-printf '%s\n' 'Close leaked descriptors' > "$PR_DRAFT_DIR/pr-title.txt"
-cat > "$PR_DRAFT_DIR/pr-description.md" <<'EOF'
-Close descriptors on every return path.
-
-`+"```go"+`
-defer f.Close()
-`+"```"+`
-EOF
-`), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PR_DRAFT_DIR", issueDir)
-	t.Setenv("PR_PROMPT", agentPrompt)
-	t.Setenv("GH_PR_MISSING", "1")
-	cmd := prCreateCmd()
-	flagPR, flagAgent, flagYes = "", agent, true
-	t.Cleanup(func() { flagAgent, flagYes = "", false })
-	out := captureStdout(t)
-
-	if err := runPRCreate(cmd); err != nil {
-		t.Fatalf("pr create: %v\n%s\ngh:\n%s", err, out(), read(t, ghLog))
-	}
-
-	log := read(t, ghLog)
-	for _, want := range []string{"pr", "create", "--head", branch, "--title", "Close leaked descriptors"} {
-		if !strings.Contains(log, want) {
-			t.Errorf("gh log missing %q:\n%s", want, log)
-		}
-	}
-	prompt := read(t, agentPrompt)
-	for _, want := range []string{"voice skills", "pr-description register", "~/.claude/voice/rules.md", "~/.claude/voice/voice.md", "sample-source report", "no linked issue", branch, "origin/main"} {
-		if !strings.Contains(prompt, want) {
-			t.Errorf("agent prompt missing %q:\n%s", want, prompt)
-		}
-	}
-	body := read(t, os.Getenv("GH_PR_BODY"))
-	wantBody := "Close descriptors on every return path.\n\n```go\ndefer f.Close()\n```\n"
-	if body != wantBody {
-		t.Errorf("PR body changed\nwant:\n%s\ngot:\n%s", wantBody, body)
-	}
-	if !strings.Contains(out(), "opened https://github.com/o/r/pull/42") {
-		t.Errorf("output did not report the PR:\n%s", out())
-	}
-}
-
-func TestPRCreateRejectsAStaleDraftTheAgentDidNotWrite(t *testing.T) {
-	dir, _ := signRepo(t)
-	branch := "guy/pr-create"
-	mustRun(t, dir, "git", "switch", "--quiet", "-c", branch)
-	boxAtURL(t, dir, branch)
-	remoteBase, ghLog := harness(t)
-	issueDir := filepath.Join(remoteBase, "o", "r", "pr-draft")
-	if err := os.MkdirAll(filepath.Join(os.Getenv("HOME"), "projects", "r"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(issueDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for name, body := range map[string]string{
-		"pr-title.txt":      "Old title\n",
-		"pr-description.md": "Old body\n",
-	} {
-		if err := os.WriteFile(filepath.Join(issueDir, name), []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	agent := filepath.Join(t.TempDir(), "no-draft")
-	if err := os.WriteFile(agent, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GH_PR_MISSING", "1")
-	cmd := prCreateCmd()
-	flagPR, flagAgent, flagYes = "", agent, true
-	t.Cleanup(func() { flagAgent, flagYes = "", false })
-
-	err := runPRCreate(cmd)
-	if err == nil || !strings.Contains(err.Error(), "pr-description.md") {
-		t.Fatalf("want missing fresh draft error, got %v", err)
-	}
-	if strings.Contains(read(t, ghLog), "pr create") {
-		t.Errorf("opened a PR from the stale draft:\n%s", read(t, ghLog))
-	}
-}
-
-func TestUpCreatesMissingPR(t *testing.T) {
-	dir, _ := signRepo(t)
-	mustRun(t, dir, "git", "switch", "--quiet", "-c", "guy/42-fix-the-thing-safely")
-	boxAtURL(t, dir, "guy/42-fix-the-thing-safely")
-	remoteBase, ghLog := harness(t)
-	prDir := filepath.Join(remoteBase, "o", "r", "issue-42")
-	if err := os.MkdirAll(prDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(prDir, "pr-description.md"), []byte("Fix the thing without leaking the fd.\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GH_PR_MISSING", "1")
-
-	cmd := upCmd()
-	flagPR, flagYes = "", true
-	t.Cleanup(func() { flagYes = false })
-	out := captureStdout(t)
-	if err := runUp(cmd, nil); err != nil {
-		t.Fatalf("up: %v\n%s", err, out())
-	}
-
-	log := read(t, ghLog)
-	for _, want := range []string{"pr", "create", "--head", "guy/42-fix-the-thing-safely", "--body-file"} {
-		if !strings.Contains(log, want) {
-			t.Errorf("gh log missing %q:\n%s", want, log)
-		}
-	}
-	if got := read(t, os.Getenv("GH_PR_BODY")); got != "Fix the thing without leaking the fd.\n" {
-		t.Errorf("PR body %q", got)
-	}
-	if !strings.Contains(out(), "opened https://github.com/o/r/pull/42") {
-		t.Errorf("output did not report the new PR:\n%s", out())
-	}
-}
-
 func TestUpSignsPushesAndPosts(t *testing.T) {
 	dir, _ := signRepo(t)
 	mustRun(t, dir, "git", "switch", "--quiet", "-c", "topic")
@@ -1275,7 +1107,7 @@ func TestUpSignsPushesAndPosts(t *testing.T) {
 	recorded := mustRun(t, dir, "git", "rev-parse", "--short=7", "HEAD")
 	remoteBase, ghLog := harness(t)
 
-	if err := runPull(nil); err != nil {
+	if err := runPull(pr42); err != nil {
 		t.Fatalf("pull: %v", err)
 	}
 	p := filepath.Join(remoteBase, "o", "r", "pr-42", "c-2043881.md")
@@ -1333,7 +1165,7 @@ func TestUpPushesABranchThatNeededNoSigning(t *testing.T) {
 	boxAtURL(t, dir, "topic")
 	harness(t)
 
-	if err := runPull(nil); err != nil {
+	if err := runPull(pr42); err != nil {
 		t.Fatalf("pull: %v", err)
 	}
 	cmd := upCmd()
@@ -1367,7 +1199,7 @@ func TestUpDryRunChangesNothing(t *testing.T) {
 	before := mustRun(t, dir, "git", "rev-parse", "topic")
 	remoteBase, ghLog := harness(t)
 
-	if err := runPull(nil); err != nil {
+	if err := runPull(pr42); err != nil {
 		t.Fatalf("pull: %v", err)
 	}
 	p := filepath.Join(remoteBase, "o", "r", "pr-42", "c-2043881.md")
@@ -1399,7 +1231,7 @@ func TestUpDryRunChangesNothing(t *testing.T) {
 
 func TestPushWithNothingPulled(t *testing.T) {
 	harness(t)
-	err := runPush(nil)
+	err := runPush(pr42)
 	if err == nil || !strings.Contains(err.Error(), "pull") {
 		t.Errorf("want a pull-first error, got %v", err)
 	}

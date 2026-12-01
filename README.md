@@ -88,28 +88,38 @@ consumes the draft after success. A missing or malformed draft stops without pub
 previews the agent and repository without starting anything. Creating an issue does not create a
 work branch.
 
-Start an issue from the Mac:
+Give Jira tickets to agents from the Mac:
 
-    sand new 1532                 # fetch issue, create its box data dir and switch both checkouts
+    sand new tickets.csv          # every ticket in a Jira CSV export, each to its own agent
+    sand new --inbox              # every repo's CSVs uploaded from the run board, from anywhere
+    sand new                      # one ticket, typed or pasted at the prompt
 
-This writes `issue.md` under `<remote_dir>/<owner>/<repo>/issue-1532/` and creates
-`<you>/1532-<issue-title>` from `origin/main` on the Mac and box, and leaves the current skill
-on the box for whichever agent you ask about the issue there. The box agent writes
-`pr-description.md` beside the issue before handoff.
+Before you are asked, a quick Haiku pass proposes each ticket's model (`opus`, `sonnet` or
+`haiku`) with a reason; answer `y <key>=<tier>` to change one. Each ticket gets a worktree on the box at `~/projects/<repo>-worktrees/<key>`, a branch
+`<you>/<key>-<summary>`, a `tickets/<key>/ticket.md` and an agent named after one of the
+creatures of Daevabad (djinn, ifrit, marid). A CSV lists its tickets and asks before
+anything starts. Every agent starts at once and keeps going if you close the session. When one finishes
+it writes a PR description, and `sand up` opens it as a draft PR. A key already assigned is
+skipped. The CSV needs `Issue key` and `Summary` columns, and reads `Description` when there is one.
 
-The `<you>` is `branch_prefix`, which is required and asked for by `sand init` and `sand config init`. It is the name `sand up` reads the issue number back out of when there is no PR yet, so a branch made by hand wants the same shape: `sand config set branch_prefix <yours>`.
+The `<you>` is `branch_prefix`, which is required and asked for by `sand init` and `sand config init`. It is how `sand up` finds the ticket for a branch with no PR yet.
 
-Everything else defaults the PR to the one for the current branch. A number or a PR URL overrides.
+Everything else, with no PR named, works on every branch checked out on the box, in its main
+checkout and its worktrees, which is what makes the commands safe to bind to a key. Your Mac's
+current branch does not matter. One branch failing does not stop the others; the run ends with a
+line per branch, and a failed one says what to fix before running it again. A number or a PR URL
+works on that PR alone. `--yes` skips the questions only for branches that already have a PR; a
+branch without one shows what would be signed or opened and asks.
 
     sand status                   # where the work is, on all three machines, and what to run next
     sand issue create             # open the issue an existing box agent drafted
     sand issue create "brief"     # or have sand start an agent to draft it first
-    sand pr create                # agent drafts in your voice, then sign, push and open the PR
+    sand pr create                # an agent per branch without a PR drafts one; opens nothing
     sand pr review                # turn the box agent's findings into a pending review
-    sand comments pull            # threads to the box, agent starts, output streams back
+    sand comments pull            # threads to the box, agent starts as a unit, its log streams back
     sand comments pull --no-agent # just write the files
     sand ci pull                  # the PR's failing checks and their logs, same trip
-    sand up                       # sign, push, open a missing PR, verify, post replies
+    sand up                       # sign, push, open PRs that have drafts, verify, post replies
     sand push                     # alias for sand up
     sand up --dry-run             # preview all four steps; still imports and fetches locally
 
@@ -119,8 +129,9 @@ Finer grained, if you want the steps apart:
     sand cleanup                  # delete all recovery branches left by sign and import
     sand comments push            # post the drafted replies
 
-Worktrees on the box need no flag. Sand asks the box which checkout has the PR's branch. The agent
-runs there and signed history returns there. Signing leaves your Mac checkout on its current branch.
+Worktrees on the box need no flag. Sand asks the box which checkout has each branch. The agent
+runs there, agents in different worktrees run at once, and signed history returns there. Signing
+leaves your Mac checkout on its current branch.
 
 And the one thing that goes the other way for a different reason:
 
@@ -150,12 +161,12 @@ lineage an earlier signing round replaced is refused outright, before anything i
 commits are unsigned copies of commits already on the remote, and pushing a second copy is how
 the two histories drift apart unnoticed.
 
-One agent per repo checkout on the box, enforced with `flock` there. Comment pull, CI pull
+One agent per checkout on the box, enforced with `flock` there. Comment pull, CI pull
 and comment push hold the same lock while syncing files, so they refuse while an agent is
 working. This includes `--no-agent`, which skips agent startup but still protects drafts.
 Push uploads only the reply files it marked sent, preserving unrelated CI files.
 
-`sand pr create` starts the configured agent in the box checkout and has it inspect the branch diff and commit history. If the branch name identifies an issue, the agent reads that context too. The agent loads the voice skill's `pr-description` register, including `~/.claude/voice/rules.md`, `~/.claude/voice/voice.md` and matching corpus samples, then writes `pr-title.txt` and `pr-description.md` under the repo's sand directory. Sand reads those files back byte for byte, signs and pushes the branch, opens the PR with `gh` on the Mac and verifies the commits. Markdown stays Markdown, including code fences. Missing or invalid draft files stop before the PR opens.
+`sand pr create` starts the configured agent in the box checkout of every branch that has commits and no PR, all at once, and has each inspect its branch diff and commit history. If the branch name identifies an issue, the agent reads that context too. The agent loads the voice skill's `pr-description` register, including `~/.claude/voice/rules.md`, `~/.claude/voice/voice.md` and matching corpus samples, then writes `pr-title.txt` and `pr-description.md` under `issue-<n>/` or `pr-draft/<branch>/` in the repo's sand directory. It opens nothing: read the drafts, delete any you do not want, and `sand up` signs, pushes and opens a PR for each draft left, byte for byte through `gh` on the Mac. Markdown stays Markdown, including code fences. A branch that already has a draft keeps it.
 
 To review a branch rather than respond to an existing review, ask an agent on the box to review
 the current branch. The sand skill has it write one Markdown file per inline finding under
@@ -215,7 +226,8 @@ which beats the defaults.
 | `remote_dir` | `~/.sand` | base dir on the box for the thread files |
 | `harness` | `claude` | agent CLI `pull` starts on the box: `claude` or `pi` |
 | `model` | the harness's own | model to pass it, in that harness's spelling |
-| `branch_prefix` | none, required | what `sand new` puts before `<issue>-<title>` |
+| `branch_prefix` | none, required | what `sand new` puts before `<key>-<summary>` |
+| `jira_url` | none, required by `sand new` | the Jira site, as in `https://<site>.atlassian.net`; a ticket's PR ends with `Fixes <jira_url>/browse/<key>` |
 
 `host` and `branch_prefix` have no defaults: one names one specific machine on your own network, and the other names your branches. If ssh refuses your Mac's local username, put the login user in the Mac's `~/.ssh/config` or in the host itself: `sand config set host ubuntu@<box>`.
 
