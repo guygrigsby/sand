@@ -6,6 +6,7 @@ package sand
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -53,12 +54,16 @@ func watchCmd() *cobra.Command {
 var watchBackoff = []time.Duration{time.Second, 5 * time.Minute}
 
 // runWatch connects, reads until the connection drops, and connects again, for as long as it
-// runs. A connection that lasted a minute counts as healthy and resets the backoff.
+// runs. A connection that lasted a minute counts as healthy and resets the backoff. What the box
+// sends to the log is capped for the life of the process, and notices are rationed, because any
+// agent can write events.
 func runWatch(cfg Config, log io.Writer) error {
+	boxText := &capWriter{w: log, left: 10 << 20}
+	n := &notices{per: 10, window: time.Hour, notify: notify, log: boxText}
 	wait := watchBackoff[0]
 	for {
 		start := time.Now()
-		err := watchOnce(cfg, log)
+		err := watchOnce(cfg, log, boxText, n)
 		if time.Since(start) > time.Minute {
 			wait = watchBackoff[0]
 		}
@@ -70,13 +75,13 @@ func runWatch(cfg Config, log io.Writer) error {
 
 // watchOnce is one connection. The box's sand is installed first, so the box speaks this
 // version's protocol.
-func watchOnce(cfg Config, log io.Writer) error {
+func watchOnce(cfg Config, log, boxText io.Writer, n *notices) error {
 	if _, err := installBoxBinary(cfg, log); err != nil {
 		return err
 	}
 	cmd := exec.Command(sshBin(), "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3", cfg.Host,
 		`"$HOME"/`+boxBinaryPath+" box events --remote-dir "+remoteQuote(cfg.RemoteDir))
-	cmd.Stderr = log
+	cmd.Stderr = boxText
 	acks, err := cmd.StdinPipe()
 	if err != nil {
 		return err
@@ -89,7 +94,7 @@ func watchOnce(cfg Config, log io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(log, "%s: watching %s\n", time.Now().Format(time.RFC3339), cfg.Host)
-	werr := watchBox(events, acks, log, func(e Event) error { return handleEvent(cfg, e) })
+	werr := watchBox(events, acks, boxText, func(e Event) error { return handleEvent(cfg, e, n.show) })
 	acks.Close()
 	if err := cmd.Wait(); err != nil {
 		return err
@@ -122,18 +127,37 @@ func watchBox(r io.Reader, acks io.Writer, log io.Writer, handle func(Event) err
 // boxWordRe is a word read back from the box for a notice: a run's kind or outcome.
 var boxWordRe = regexp.MustCompile(`\A[a-z][a-z-]{0,19}\z`)
 
-// handleEvent re-reads what the event names from the box and notifies when the operator has
-// something to do. A run that finished is the normal case and says nothing.
-func handleEvent(cfg Config, e Event) error {
-	if e.Type == "run.ended" {
-		dir := path.Join(cfg.RemoteDir, e.Repo, "runs", e.Run)
+// eventReadTimeout bounds each read of the box for an event. Its files are the box's to make,
+// and a FIFO in place of one would block the read, and watch with it, forever.
+var eventReadTimeout = 30 * time.Second
+
+// readBox runs one line on the box for an event, bounded in time.
+func readBox(cfg Config, line string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), eventReadTimeout)
+	defer cancel()
+	cmd := boxShell(cfg.Host, line)
+	c := exec.CommandContext(ctx, cmd.Path, cmd.Args[1:]...)
+	c.WaitDelay = time.Second // a child holding the pipe open does not hold the read
+	out, err := c.Output()
+	return string(out), err
+}
+
+// handleEvent re-reads what the event names from the box and shows a notice when the operator
+// has something to do. A run that finished is the normal case and says nothing, and nor does an
+// event naming something the box does not have.
+func handleEvent(cfg Config, e Event, show func(title, msg string) error) error {
+	dir := path.Join(cfg.RemoteDir, e.Repo)
+	switch e.Type {
+	case "run.ended":
+		// Front matter is all that is read, so a few KB of each file is plenty.
+		run := path.Join(dir, "runs", e.Run)
 		const split = "\n@@ run.md @@\n"
-		out, err := boxShell(cfg.Host, "cat "+remoteQuote(dir+"/end.md")+"; printf '"+split+"'; cat "+remoteQuote(dir+"/run.md")).Output()
+		out, err := readBox(cfg, "head -c 4096 "+remoteQuote(run+"/end.md")+"; printf '"+split+"'; head -c 4096 "+remoteQuote(run+"/run.md"))
 		if err != nil {
 			return fmt.Errorf("reading run %s: %w", e.Run, err)
 		}
-		end, run, _ := strings.Cut(string(out), split)
-		outcome, kind, ticket := frontMatterValue(end, "outcome"), frontMatterValue(run, "kind"), frontMatterValue(run, "ticket")
+		end, record, _ := strings.Cut(out, split)
+		outcome, kind, ticket := frontMatterValue(end, "outcome"), frontMatterValue(record, "kind"), frontMatterValue(record, "ticket")
 		if outcome == "finished" || outcome == "stopped" {
 			return nil
 		}
@@ -147,9 +171,76 @@ func handleEvent(cfg Config, e Event) error {
 		if !boxWordRe.MatchString(outcome) {
 			outcome = "failed"
 		}
-		return notify(e.Repo, fmt.Sprintf("%s: %s run %s", ticket, kind, outcome))
+		return show(e.Repo, fmt.Sprintf("%s: %s run %s", ticket, kind, outcome))
+	case "question.asked":
+		help := path.Join(dir, "help", e.Help)
+		if ok, err := boxHolds(cfg, "[ -f "+remoteQuote(help+"/request.md")+" ] && [ ! -e "+remoteQuote(help+"/response.md")+" ]"); !ok {
+			return err
+		}
+	case "inbox.waiting":
+		if ok, err := boxHolds(cfg, "[ -f "+remoteQuote(path.Join(dir, "inbox", e.File))+" ]"); !ok {
+			return err
+		}
 	}
-	return notify(e.Repo, eventNotice(e))
+	return show(e.Repo, eventNotice(e))
+}
+
+// boxHolds reports whether a test on the box passes. A box that could not be asked is an error.
+func boxHolds(cfg Config, test string) (bool, error) {
+	out, err := readBox(cfg, "if "+test+"; then echo yes; else echo no; fi")
+	if err != nil {
+		return false, fmt.Errorf("asking %s: %w", cfg.Host, err)
+	}
+	return strings.TrimSpace(out) == "yes", nil
+}
+
+// notices rations what the operator is shown: per notices in any window, then one saying there
+// were more, then only the log, until the window has room again.
+type notices struct {
+	per    int
+	window time.Duration
+	notify func(title, msg string) error
+	log    io.Writer
+	shown  []time.Time
+	told   bool
+}
+
+// show notifies, or logs once the window is full.
+func (n *notices) show(title, msg string) error {
+	now := time.Now()
+	for len(n.shown) > 0 && now.Sub(n.shown[0]) > n.window {
+		n.shown = n.shown[1:]
+	}
+	if len(n.shown) < n.per {
+		n.shown, n.told = append(n.shown, now), false
+		return n.notify(title, msg)
+	}
+	fmt.Fprintf(n.log, "not shown, over %d notices in %s: %s: %s\n", n.per, n.window, title, msg)
+	if n.told {
+		return nil
+	}
+	n.told = true
+	return n.notify("sand", "More events than shown; the rest are in ~/Library/Logs/sand-watch.log")
+}
+
+// capWriter passes on the first left bytes and drops the rest, saying so once.
+type capWriter struct {
+	w    io.Writer
+	left int
+}
+
+func (c *capWriter) Write(p []byte) (int, error) {
+	switch {
+	case c.left < 0:
+	case len(p) <= c.left:
+		c.left -= len(p)
+		return c.w.Write(p)
+	default:
+		c.w.Write(p[:c.left])
+		fmt.Fprintf(c.w, "\n(the box's output is over its cap; no more of it is logged)\n")
+		c.left = -1
+	}
+	return len(p), nil
 }
 
 // eventNotice is what the operator reads for an event, made of its checked fields only.

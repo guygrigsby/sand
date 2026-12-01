@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -59,6 +60,9 @@ func ParseEvent(line []byte) (Event, error) {
 	if err := d.Decode(&e); err != nil {
 		return Event{}, fmt.Errorf("not an event: %w", err)
 	}
+	if _, err := d.Token(); err != io.EOF {
+		return Event{}, fmt.Errorf("not an event: more after the object")
+	}
 	if e.V != eventVersion {
 		return Event{}, fmt.Errorf("event version %d, this sand speaks %d", e.V, eventVersion)
 	}
@@ -90,6 +94,7 @@ func ParseEvent(line []byte) (Event, error) {
 
 // writeEvent spools an event for the Mac under base/events, through a rename so `box events`
 // never reads half a file. Its id is the time it was written, so events sort in order.
+// ponytail: two producers in one nanosecond would share a file; a suffix if that is ever seen.
 func writeEvent(base string, e Event) error {
 	e.V, e.ID = eventVersion, strconv.FormatInt(time.Now().UnixNano(), 10)
 	b, err := json.Marshal(e)

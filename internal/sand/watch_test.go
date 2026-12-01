@@ -2,10 +2,13 @@ package sand
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // The Mac acts on what parses and acks what it handled. A line off the protocol is never acked,
@@ -65,11 +68,81 @@ func TestRunEndedNotifiesOnlyAFailure(t *testing.T) {
 	notify = func(title, msg string) error { got = append(got, title+" "+msg); return nil }
 	t.Cleanup(func() { notify = saved })
 	for run := range runs {
-		if err := handleEvent(cfg, Event{Type: "run.ended", Repo: "o/r", Run: run}); err != nil {
+		if err := handleEvent(cfg, Event{Type: "run.ended", Repo: "o/r", Run: run}, notify); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if len(got) != 1 || got[0] != "o/r PLAT-1: audit run failed" {
 		t.Errorf("notices %q", got)
+	}
+}
+
+// A run's files are the box's to make, so one can be a FIFO that never opens, or a file of any
+// size. Reading it is bounded in time and bytes, and a stuck read fails the event rather than
+// stopping watch.
+func TestRunEndedReadIsBounded(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "o", "r", "runs", "20261201-170000-aaaaaa")
+	os.MkdirAll(dir, 0o755)
+	if err := syscall.Mkfifo(filepath.Join(dir, "end.md"), 0o600); err != nil {
+		t.Skip(err)
+	}
+	saved := eventReadTimeout
+	eventReadTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { eventReadTimeout = saved })
+	start := time.Now()
+	err := handleEvent(Config{RemoteDir: base}, Event{Type: "run.ended", Repo: "o/r", Run: "20261201-170000-aaaaaa"}, func(string, string) error { return nil })
+	if err == nil || time.Since(start) > 5*time.Second {
+		t.Errorf("a FIFO end.md: err %v after %s", err, time.Since(start))
+	}
+}
+
+// A question or an upload is checked on the box before the operator is told: an event naming
+// something that is not there says nothing.
+func TestEventsAreCheckedOnTheBoxBeforeNotifying(t *testing.T) {
+	base := t.TempDir()
+	os.MkdirAll(filepath.Join(base, "o", "r", "help", "shedu-1"), 0o755)
+	os.WriteFile(filepath.Join(base, "o", "r", "help", "shedu-1", "request.md"), []byte("---\n---\n"), 0o644)
+	var got []string
+	show := func(title, msg string) error { got = append(got, msg); return nil }
+	for _, e := range []Event{
+		{Type: "question.asked", Repo: "o/r", Ticket: "PLAT-1", Help: "shedu-1"},
+		{Type: "question.asked", Repo: "o/r", Ticket: "PLAT-1", Help: "forged-1"},
+		{Type: "inbox.waiting", Repo: "o/r", File: "20261201-1-a.csv"},
+	} {
+		if err := handleEvent(Config{RemoteDir: base}, e, show); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(got) != 1 || !strings.Contains(got[0], "shedu") {
+		t.Errorf("notices %q", got)
+	}
+}
+
+// Every agent can write events, so the operator's notifications are rationed: past the budget
+// they are logged, and the operator is told once that there were more.
+func TestNoticesAreRationed(t *testing.T) {
+	var shown []string
+	var log strings.Builder
+	n := &notices{per: 2, window: time.Hour, notify: func(_, msg string) error { shown = append(shown, msg); return nil }, log: &log}
+	for i := range 5 {
+		n.show("o/r", fmt.Sprint("event ", i))
+	}
+	if len(shown) != 3 || !strings.Contains(shown[2], "More events") {
+		t.Errorf("shown %q", shown)
+	}
+	if !strings.Contains(log.String(), "event 4") {
+		t.Errorf("the rest were not logged:\n%s", log.String())
+	}
+}
+
+// What the box sends to the Mac's log is capped, since launchd never rotates it.
+func TestBoxTextIsCapped(t *testing.T) {
+	var log strings.Builder
+	w := &capWriter{w: &log, left: 10}
+	fmt.Fprint(w, "0123456789abcdef")
+	fmt.Fprint(w, "zzz")
+	if got := log.String(); !strings.HasPrefix(got, "0123456789") || strings.Contains(got, "abc") || strings.Contains(got, "zzz") {
+		t.Errorf("logged %q", got)
 	}
 }

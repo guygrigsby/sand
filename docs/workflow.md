@@ -279,11 +279,12 @@ when it drops, with keepalives so a dead link is noticed. It installs the box's 
 ends speak one version. `sand watch install` makes it a launchd agent that starts at login and
 restarts when it dies, logging to `~/Library/Logs/sand-watch.log`. For now it only notifies:
 
-- `question.asked`: the ticket and the agent, so the operator opens the run board.
+- `question.asked`: the ticket and the agent, so the operator opens the run board, once the box
+  shows the request is there and unanswered.
 - `run.ended`: re-read from the run's `end.md` and `run.md`, and shown only when the run did not
   finish. Five runs a ticket would make every success noise.
-- `inbox.waiting` and `publish.requested`: the command that takes them, until watch takes them
-  itself.
+- `inbox.waiting`, once the file is in the inbox, and `publish.requested`: the command that takes
+  them, until watch takes them itself.
 
 An event is acked after it is handled, and not when handling fails, so an ssh blip while
 re-reading a run means it comes again on the next connection rather than never.
@@ -293,6 +294,15 @@ re-reading a run means it comes again on the next connection rather than never.
   would ever ack it; the Mac checks again, because the box is not trusted.
 - **Every agent can write there.** The box has one user, so a forged event is possible, and it is
   why an event can only make the Mac look: the Mac re-reads the box and GitHub before it acts.
+  A GLM-5.3 review of the first version found what else a forger could do, all now bounded:
+  - A FIFO where a run's `end.md` should be blocked watch's read forever. Each read of the box
+    for an event now has 30 seconds, and fails the event, unacked, rather than stopping watch.
+  - A huge `end.md` was read whole into the Mac's memory. Only the first 4 KB of each is read.
+  - A file whose name was not its id had the Mac's ack delete another event, and was never
+    acked itself. The box drops it.
+  - Forged events could flood notifications and the launchd log, which nothing rotates. Ten
+    notices an hour, then one saying there were more, then the log; and the box's text in the
+    log stops at 10 MB per watch process.
 
 ## The checks: GLM-5.3's audit, then an Opus peer review
 

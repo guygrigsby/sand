@@ -58,8 +58,14 @@ func boxEvents(base string, in io.Reader, out io.Writer) error {
 			if err != nil {
 				continue
 			}
-			if _, err := ParseEvent(bytes.TrimSpace(b)); err != nil {
-				fmt.Fprintf(os.Stderr, "sand: dropped %s: %v\n", f, err)
+			// The Mac acks the id inside, and an ack removes the file of that name, so a file not
+			// named for its id would have another deleted unsent and never be acked itself.
+			e, err := ParseEvent(bytes.TrimSpace(b))
+			if err == nil && e.ID != id {
+				err = fmt.Errorf("its id is %s", e.ID)
+			}
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "sand: dropped %s: %v\n", filepath.Base(f), err)
 				os.Remove(f) // not an event; nothing will ever ack it
 				continue
 			}
