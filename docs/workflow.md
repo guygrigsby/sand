@@ -283,13 +283,26 @@ restarts when it dies, logging to `~/Library/Logs/sand-watch.log`. For now it on
   shows the request is there and unanswered.
 - `run.ended`: re-read from the run's `end.md` and `run.md`, and shown only when the run did not
   finish. Five runs a ticket would make every success noise.
-- `inbox.waiting`, once the file is in the inbox, and `publish.requested`: the command that takes
-  them, until watch takes them itself.
+- `inbox.waiting`, once the file is in the inbox: `sand new --inbox`, which asks about every
+  ticket, so watch does not take it for the operator.
+- `publish.requested`, the run board's Up: see below.
 
 It also sweeps for merged tickets (above, under tickets): on connecting, after every event and
 every 15 minutes, since GitHub cannot reach the Mac and a clock is the only sensor for a merge.
 A minute at least passes between sweeps, so a burst of events costs GitHub one sweep a minute.
 A ticket it had to leave is reported once per watch process.
+
+**Up on the run board is a request, and the dialog is the answer.** Watch checks the ticket on the
+box first: live, not merged, with a `pr-description.md`. Then a macOS dialog asks "Sign, push and
+open the draft PR for KEY in owner/repo?" with the PR's title, Decline the default, and a decline
+after ten minutes unanswered. On Approve it runs `sand up --ticket KEY --yes` in the repo's Mac
+checkout, from the `checkouts` config, and writes `tickets/<key>/publish.md` back: `outcome:
+opened` with the PR, `declined`, or `failed` with the end of up's output. `--yes` is honest
+there because the operator just approved that ticket by name. The dialog is the gate because it
+is the one thing no agent on the box can press: trusting the click itself would hand the box the
+autonomy on the Mac that ADR 0003 exists to deny. Dialogs are rationed, one per ticket in ten
+minutes and six an hour, since any agent can write the request. While one is open, watch reads
+no other events; they wait in the spool.
 
 An event is acked after it is handled, and not when handling fails, so an ssh blip while
 re-reading a run means it comes again on the next connection rather than never.

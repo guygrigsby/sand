@@ -61,12 +61,13 @@ var watchBackoff = []time.Duration{time.Second, 5 * time.Minute}
 func runWatch(cfg Config, log io.Writer) error {
 	boxText := &capWriter{w: log, left: 10 << 20}
 	n := &notices{per: 10, window: time.Hour, notify: notify, log: boxText}
+	asks := &publishAsks{}
 	sweep := make(chan struct{}, 1)
 	go sweepOnSignal(cfg, sweep, n, log)
 	wait := watchBackoff[0]
 	for {
 		start := time.Now()
-		err := watchOnce(cfg, log, boxText, n, sweep)
+		err := watchOnce(cfg, log, boxText, n, asks, sweep)
 		if time.Since(start) > time.Minute {
 			wait = watchBackoff[0]
 		}
@@ -78,7 +79,7 @@ func runWatch(cfg Config, log io.Writer) error {
 
 // watchOnce is one connection. The box's sand is installed first, so the box speaks this
 // version's protocol.
-func watchOnce(cfg Config, log, boxText io.Writer, n *notices, sweep chan<- struct{}) error {
+func watchOnce(cfg Config, log, boxText io.Writer, n *notices, asks *publishAsks, sweep chan<- struct{}) error {
 	if _, err := installBoxBinary(cfg, log); err != nil {
 		return err
 	}
@@ -100,7 +101,7 @@ func watchOnce(cfg Config, log, boxText io.Writer, n *notices, sweep chan<- stru
 	signal(sweep)
 	werr := watchBox(events, acks, boxText, func(e Event) error {
 		signal(sweep)
-		return handleEvent(cfg, e, n.show)
+		return handleEvent(cfg, e, n.show, asks)
 	})
 	acks.Close()
 	if err := cmd.Wait(); err != nil {
@@ -182,7 +183,7 @@ func readBox(cfg Config, line string) (string, error) {
 // handleEvent re-reads what the event names from the box and shows a notice when the operator
 // has something to do. A run that finished is the normal case and says nothing, and nor does an
 // event naming something the box does not have.
-func handleEvent(cfg Config, e Event, show func(title, msg string) error) error {
+func handleEvent(cfg Config, e Event, show func(title, msg string) error, asks *publishAsks) error {
 	dir := path.Join(cfg.RemoteDir, e.Repo)
 	switch e.Type {
 	case "run.ended":
@@ -214,6 +215,8 @@ func handleEvent(cfg Config, e Event, show func(title, msg string) error) error 
 		if ok, err := boxHolds(cfg, "[ -f "+remoteQuote(help+"/request.md")+" ] && [ ! -e "+remoteQuote(help+"/response.md")+" ]"); !ok {
 			return err
 		}
+	case "publish.requested":
+		return publishTicket(cfg, e, show, asks)
 	case "inbox.waiting":
 		if ok, err := boxHolds(cfg, "[ -f "+remoteQuote(path.Join(dir, "inbox", e.File))+" ]"); !ok {
 			return err
@@ -292,8 +295,6 @@ func eventNotice(e Event) string {
 		return fmt.Sprintf("%s: %s has a question for you, on the run board", e.Ticket, agent)
 	case "inbox.waiting":
 		return fmt.Sprintf("%s is waiting: sand new --inbox", e.File)
-	case "publish.requested":
-		return fmt.Sprintf("%s: the run board asks for its PR: sand up", e.Ticket)
 	}
 	return e.Type
 }

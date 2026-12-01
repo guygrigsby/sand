@@ -95,7 +95,8 @@ Give Jira tickets to agents from the Mac:
     sand new --inbox              # every repo's CSVs uploaded from the run board, from anywhere
     sand new                      # one ticket, typed or pasted at the prompt
     sand dispatch                 # run the box's dispatcher once: help requests and audits
-    sand watch install            # at login, notify you of questions, failed runs and uploads
+    sand watch install            # at login: notices, merged cleanup, the run board's Up
+    sand up --ticket APER-108     # up for one ticket's branch, as the run board's Up does
 
 Before you are asked, a quick Haiku pass proposes each ticket's model (`opus`, `sonnet` or
 `haiku`) with a reason; answer `y <key>=<tier>` to change one. Each ticket gets a worktree on the box at `~/projects/<repo>-worktrees/<key>`, a branch

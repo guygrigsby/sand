@@ -22,6 +22,7 @@ type Config struct {
 	JiraURL      string `yaml:"jira_url"`      // the Jira site a ticket PR's Fixes line links to
 	AuditModel   string `yaml:"audit_model"`   // what pi audits a finished branch with, on the box
 	PushMain     string `yaml:"push_main"`     // owner/repo list whose box main is signed and pushed straight
+	Checkouts    string `yaml:"checkouts"`     // owner/repo=path list: where each repo is checked out on this Mac
 }
 
 const (
@@ -53,6 +54,7 @@ func configDefaults() map[string]string {
 		"jira_url":      "",
 		"audit_model":   defaultAuditModel,
 		"push_main":     "",
+		"checkouts":     "",
 	}
 }
 
@@ -167,6 +169,8 @@ var configDoc = map[string]string{
 		"# own spelling: the full id, since pi resolves a short one to a provider it may have no login for.",
 	"push_main": "comma-separated owner/repo whose box main `sand up` signs and pushes straight to\n" +
 		"# GitHub, fast forward only, for a personal repo that takes no PRs. Empty means none.",
+	"checkouts": "comma-separated owner/repo=path: where each repo is checked out on this Mac,\n" +
+		"# for `sand watch` to run `sand up` in when the run board asks. ~ allowed.",
 	"jira_url": "the Jira site tickets come from, as in https://<site>.atlassian.net. A ticket's\n" +
 		"# PR ends with `Fixes <jira_url>/browse/<key>`. Required by `sand new` for a Jira key.",
 }

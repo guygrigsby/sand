@@ -107,7 +107,8 @@ link>` and opens it as a draft PR. If the
 ticket cannot be done as written, write no PR description and say why. Once the PR merges, the
 Mac removes your worktree and branch, if they hold nothing GitHub lacks, and writes `merged.md`:
 commit everything worth keeping before your turn ends, because a later commit keeps the
-worktree for the operator to sort out.
+worktree for the operator to sort out. `publish.md` beside the ticket is the Mac's answer to
+the run board's Up; never write it.
 
 A branch made by hand as `<prefix>/<n>-<title>` for a GitHub issue keeps its files in
 `~/.sand/<owner>/<repo>/issue-<n>/`. Before handing that work back, write a concise PR body to

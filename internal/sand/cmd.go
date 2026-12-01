@@ -24,6 +24,7 @@ var (
 	flagHost        string
 	flagRemoteDir   string
 	flagPR          string
+	flagTicket      string
 	flagDryRun      bool
 	flagAll         bool
 	flagRemote      string
@@ -305,6 +306,7 @@ func upCmd() *cobra.Command {
 	c.Flags().StringVar(&flagPR, "pr", "", "PR number or URL (default: every box branch with a PR)")
 	c.Flags().StringVar(&flagRemote, "remote", "origin", "remote to compare against and push to")
 	c.Flags().StringVar(&flagBase, "base", "main", "base branch on that remote")
+	c.Flags().StringVar(&flagTicket, "ticket", "", "only the box branch for this ticket key")
 	c.Flags().BoolVarP(&flagYes, "yes", "y", false, "skip the confirmation before rewriting history")
 	c.Flags().BoolVar(&flagOtherAuth, "allow-other-authors", false,
 		"sign commits made by someone other than this machine's git identity")

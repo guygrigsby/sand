@@ -5,6 +5,12 @@
 
 `push_main` lists the repos, `owner/repo` and comma-separated, whose box `main` `sand up` signs and fast-forwards straight to GitHub with no PR: personal repos like this one. It is opt-in per repo because signing rewrites commits, and `main` is the one branch where that is only safe for commits the remote has not got (`docs/signing.md`). Empty means none.
 
+`checkouts` maps repos to where they are checked out on this Mac, `owner/repo=path` and
+comma-separated, `~` allowed. `sand watch` runs `sand up` there when the run board's Up is
+approved, because `up` finds its repo from the checkout it runs in and the Mac's checkouts do not
+mirror the box's `~/projects/<repo>`. Empty means none, and an Up for an unmapped repo is
+answered with the command that maps it.
+
 `audit_model` is the model `pi` audits every finished ticket branch with, on the box, in pi's own spelling. It defaults to `vercel-ent-zdr/zai/glm-5.3`, GLM-5.3 through the team's gateway. It is config because pi resolved the short `zai/glm-5.3` to a provider it had no login for, and which full ids work depends on each person's providers. The box holds no config, so the Mac writes it there as `<remote_dir>/audit-model` whenever it installs the dispatcher.
 
 `jira_url` is the Jira site tickets come from, `https://<site>.atlassian.net`. A ticket's PR ends with `Fixes <jira_url>/browse/<key>`, and sand adds that line itself rather than asking the agent to, because the Mac is the last thing to touch the body before GitHub and an agent can leave a line out or get it wrong. It has no default because the site is per organisation, and `sand new` refuses a Jira ticket without it, before any agent works for an hour on a ticket whose PR then cannot open. A one-off task, keyed by a number, needs no Jira site. `sand up` refuses a ticket PR without it too, before signing anything. It is not asked for by `init`, since a Mac that never takes tickets never needs it.

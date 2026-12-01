@@ -68,7 +68,7 @@ func TestRunEndedNotifiesOnlyAFailure(t *testing.T) {
 	notify = func(title, msg string) error { got = append(got, title+" "+msg); return nil }
 	t.Cleanup(func() { notify = saved })
 	for run := range runs {
-		if err := handleEvent(cfg, Event{Type: "run.ended", Repo: "o/r", Run: run}, notify); err != nil {
+		if err := handleEvent(cfg, Event{Type: "run.ended", Repo: "o/r", Run: run}, notify, &publishAsks{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -91,7 +91,7 @@ func TestRunEndedReadIsBounded(t *testing.T) {
 	boxReadTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { boxReadTimeout = saved })
 	start := time.Now()
-	err := handleEvent(Config{RemoteDir: base}, Event{Type: "run.ended", Repo: "o/r", Run: "20261201-170000-aaaaaa"}, func(string, string) error { return nil })
+	err := handleEvent(Config{RemoteDir: base}, Event{Type: "run.ended", Repo: "o/r", Run: "20261201-170000-aaaaaa"}, func(string, string) error { return nil }, &publishAsks{})
 	if err == nil || time.Since(start) > 5*time.Second {
 		t.Errorf("a FIFO end.md: err %v after %s", err, time.Since(start))
 	}
@@ -110,7 +110,7 @@ func TestEventsAreCheckedOnTheBoxBeforeNotifying(t *testing.T) {
 		{Type: "question.asked", Repo: "o/r", Ticket: "PLAT-1", Help: "forged-1"},
 		{Type: "inbox.waiting", Repo: "o/r", File: "20261201-1-a.csv"},
 	} {
-		if err := handleEvent(Config{RemoteDir: base}, e, show); err != nil {
+		if err := handleEvent(Config{RemoteDir: base}, e, show, &publishAsks{}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -204,6 +205,15 @@ func eachBoxBranch(cmd *cobra.Command, fn func(boxBranch) error) error {
 	}
 	if cmd != nil {
 		cmd.SetIn(bufio.NewReader(cmd.InOrStdin()))
+	}
+	if flagTicket != "" {
+		branches = slices.DeleteFunc(branches, func(b boxBranch) bool {
+			key, ok := ticketFromBranch(cfg.BranchPrefix, b.target.Branch)
+			return !ok || key != flagTicket
+		})
+		if len(branches) == 0 {
+			return fmt.Errorf("no branch on %s is ticket %s's", cfg.Host, flagTicket)
+		}
 	}
 	var o outcomes
 	for _, b := range branches {
