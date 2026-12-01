@@ -67,24 +67,20 @@ func cleanMerged(cfg Config, repo Target, repoDir string) ([]string, error) {
 	return reports, nil
 }
 
-// sweepMerged runs cleanMerged for every repo with tickets on the box, each in its checkout at
-// ~/projects/<repo>, and shows each report the first time it is made.
+// sweepMerged runs cleanMerged for every repo in the checkouts config, each in its box checkout
+// at ~/projects/<repo>, and shows each report the first time it is made.
 func sweepMerged(cfg Config, seen map[string]bool, show func(title, msg string) error, log io.Writer) {
-	out, err := boxShell(cfg.Host, "cd "+remoteQuote(cfg.RemoteDir)+" 2>/dev/null && for d in */*/tickets; do "+
-		`[ -d "$d" ] && printf '%s\n' "${d%/tickets}"; done`).Output()
-	if err != nil {
-		fmt.Fprintf(log, "listing the box's repos for merged tickets: %v\n", err)
-		return
-	}
-	for slug := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
-		owner, name, ok := strings.Cut(slug, "/")
-		if !ok || !repoRe.MatchString(slug) {
-			continue
-		}
+	// Only the repos this Mac checks out: any agent can make a tickets directory, and each of its
+	// tickets costs a gh call on the operator's account.
+	for _, slug := range checkoutRepos(cfg) {
+		owner, name, _ := strings.Cut(slug, "/")
 		repo := Target{Owner: owner, Repo: name}
 		reports, err := cleanMerged(cfg, repo, checkoutDir(repo))
 		if err != nil {
 			fmt.Fprintf(log, "%s: %v\n", slug, err)
+		}
+		if len(seen) > 1000 {
+			clear(seen) // report strings carry box names; repeats after this are the price
 		}
 		for _, r := range reports {
 			if !seen[r] {
@@ -113,7 +109,8 @@ func mergedPRFor(prs []mergedPR, branch string) (mergedPR, bool) {
 func removeMerged(cfg Config, repo Target, repoDir string, co boxCheckout, key, branch string, pr mergedPR) []string {
 	script := `wt=$1 b=$2 oid=$3 td=$4; ` +
 		`[ "$(git rev-parse --verify -q "refs/heads/$b")" = "$oid" ] || exit 3; ` +
-		`[ -d "$wt" ] || exit 5; ` +
+		// The tree is checked here, under the lock, not trusted from the listing made before it.
+		`[ -d "$wt" ] && [ "$(git worktree list --porcelain | awk -v b="branch refs/heads/$b" '/^worktree /{w=substr($0,10)} $0==b{print w}')" = "$wt" ] || exit 5; ` +
 		`git worktree remove "$wt" >/dev/null 2>&1 || exit 4; ` +
 		`git branch -D "$b" >/dev/null && mkdir -p "$td" && ` +
 		`printf -- '---\npr: %s\nhead: %s\nmerged_at: %s\n---\n' "$5" "$oid" "$6" >"$td/.merged.md.tmp" && ` +
@@ -121,8 +118,8 @@ func removeMerged(cfg Config, repo Target, repoDir string, co boxCheckout, key, 
 	lock := co.lock(cfg.RemoteDir, repo.Repo)
 	line := "cd -- " + remoteQuote(repoDir) + " && mkdir -p " + remoteQuote(lock[:strings.LastIndex(lock, "/")]) +
 		" && exec flock -n -E " + strconv.Itoa(exitLocked) + " " + remoteQuote(lock) + " sh -c " + shellQuote(script) + " sh " +
-		strings.Join([]string{shellQuote(co.dir), shellQuote(branch), pr.HeadRefOid,
-			remoteQuote(repo.ticketPath(cfg.RemoteDir, key)), strconv.Itoa(pr.Number), pr.MergedAt}, " ")
+		strings.Join([]string{shellQuote(co.dir), shellQuote(branch), shellQuote(pr.HeadRefOid),
+			remoteQuote(repo.ticketPath(cfg.RemoteDir, key)), strconv.Itoa(pr.Number), shellQuote(pr.MergedAt)}, " ")
 	out, err := boxShell(cfg.Host, line).CombinedOutput()
 	switch exitCode(err) {
 	case 0:
@@ -134,7 +131,7 @@ func removeMerged(cfg Config, repo Target, repoDir string, co boxCheckout, key, 
 	case exitTreeDirty:
 		return []string{fmt.Sprintf("%s: #%d merged, but %s:%s has changes of its own; left as it is", key, pr.Number, cfg.Host, co.dir)}
 	case exitNoWorktree:
-		return []string{fmt.Sprintf("%s: #%d merged, but git records %s at %s, which is gone; git worktree prune on %s", key, pr.Number, branch, co.dir, cfg.Host)}
+		return []string{fmt.Sprintf("%s: #%d merged, but %s is no longer at %s, where git recorded it; left as it is", key, pr.Number, branch, co.dir)}
 	}
 	return []string{fmt.Sprintf("%s: removing #%d's worktree on %s: %v (%s)", key, pr.Number, cfg.Host, err, strings.TrimSpace(string(out)))}
 }

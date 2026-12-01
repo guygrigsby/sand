@@ -19,6 +19,17 @@ import (
 	"unicode"
 )
 
+// checkoutRepos is every owner/repo in the checkouts config: the repos this Mac works on.
+func checkoutRepos(cfg Config) []string {
+	var repos []string
+	for entry := range strings.SplitSeq(cfg.Checkouts, ",") {
+		if slug, _, ok := strings.Cut(strings.TrimSpace(entry), "="); ok && repoRe.MatchString(strings.TrimSpace(slug)) {
+			repos = append(repos, strings.TrimSpace(slug))
+		}
+	}
+	return repos
+}
+
 // checkoutFor is where repo is checked out on this Mac, from the checkouts config.
 func checkoutFor(cfg Config, repo string) (string, error) {
 	for entry := range strings.SplitSeq(cfg.Checkouts, ",") {

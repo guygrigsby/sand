@@ -270,10 +270,13 @@ func (n *notices) show(title, msg string) error {
 // capWriter passes on the first left bytes and drops the rest, saying so once.
 type capWriter struct {
 	w    io.Writer
+	mu   sync.Mutex // the event loop and the merge sweep both write
 	left int
 }
 
 func (c *capWriter) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	switch {
 	case c.left < 0:
 	case len(p) <= c.left:

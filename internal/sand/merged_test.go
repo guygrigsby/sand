@@ -81,7 +81,12 @@ func mergedBox(t *testing.T) (base, box, topic, other, moved string) {
 // it had to leave once, not on every sweep.
 func TestMergedSweepReportsEachThingOnce(t *testing.T) {
 	base, _, topic, _, _ := mergedBox(t) // ~/projects/r is the box's checkout
-	cfg := Config{Host: "box", RemoteDir: base}
+	cfg := Config{Host: "box", RemoteDir: base, Checkouts: "o/r=/mac/r"}
+	// A repo the Mac does not check out is not swept: any agent can mint ticket directories,
+	// and each one would cost a gh call on the operator's account.
+	minted := filepath.Join(base, "evil", "spam", "tickets", "SPAM-1")
+	os.MkdirAll(minted, 0o755)
+	os.WriteFile(filepath.Join(minted, "ticket.md"), []byte("---\nkey: SPAM-1\nagent: rukh\nbranch: spam\n---\n"), 0o644)
 	var shown []string
 	seen := map[string]bool{}
 	show := func(title, msg string) error { shown = append(shown, title+" "+msg); return nil }
@@ -93,5 +98,8 @@ func TestMergedSweepReportsEachThingOnce(t *testing.T) {
 	}
 	if got := strings.Join(shown, "\n"); strings.Count(got, "PLAT-2") != 1 || strings.Count(got, "PLAT-3") != 1 {
 		t.Errorf("shown:\n%s", got)
+	}
+	if strings.Contains(read(t, os.Getenv("GH_LOG")), "evil/spam") {
+		t.Error("asked GitHub about a repo the Mac does not check out")
 	}
 }

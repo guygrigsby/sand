@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -145,4 +146,18 @@ func TestBoxTextIsCapped(t *testing.T) {
 	if got := log.String(); !strings.HasPrefix(got, "0123456789") || strings.Contains(got, "abc") || strings.Contains(got, "zzz") {
 		t.Errorf("logged %q", got)
 	}
+}
+
+// The log cap is written by the event loop and the merge sweep at once.
+func TestBoxTextCapTakesConcurrentWriters(t *testing.T) {
+	w := &capWriter{w: &lockedBuffer{}, left: 1 << 20}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for range 100 {
+				fmt.Fprint(w, "line\n")
+			}
+		})
+	}
+	wg.Wait()
 }

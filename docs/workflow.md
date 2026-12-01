@@ -196,7 +196,8 @@ opens each as a draft PR. The model and its decisions: `docs/specs/tickets.md`, 
   it has no `gh`, and a squash leaves nothing in its git. So `cleanMerged` asks GitHub for each
   live assignment's merged PR, by its branch, and removes the worktree and branch only when the
   PR's head is the box's branch head and git finds the tree clean, all in one box line under the
-  worktree's lock, so no agent is in it. Then `merged.md` records the PR, the head and when, and
+  worktree's lock, so no agent is in it. That line also re-checks that the tree still holds the
+  branch, rather than trusting the listing made a moment before it. Then `merged.md` records the PR, the head and when, and
   the agent is free. Anything only the box has, uncommitted changes or commits after the PR's
   head, keeps everything and is reported instead: the operator decides what that work is. A
   merged key is refused by `new` until its directory is removed, as a withdrawn one is.
@@ -296,8 +297,9 @@ restarts when it dies, logging to `~/Library/Logs/sand-watch.log`. For now it on
   ticket, so watch does not take it for the operator.
 - `publish.requested`, the run board's Up: see below.
 
-It also sweeps for merged tickets (above, under tickets): on connecting, after every event and
-every 15 minutes, since GitHub cannot reach the Mac and a clock is the only sensor for a merge.
+It also sweeps for merged tickets (above, under tickets) in the repos the `checkouts` config
+names, never every repo the box has a tickets directory for, since any agent can make one and
+each ticket costs a gh call. It sweeps on connecting, after every event and every 15 minutes, since GitHub cannot reach the Mac and a clock is the only sensor for a merge.
 A minute at least passes between sweeps, so a burst of events costs GitHub one sweep a minute.
 A ticket it had to leave is reported once per watch process.
 
