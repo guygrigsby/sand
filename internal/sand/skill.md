@@ -121,12 +121,17 @@ roster is twelve agents, each bound to a model tier:
 | sonnet | djinn, shedu, simurgh, zahhak |
 | haiku | rukh, karkadann, ghoul, nasnas |
 
+You can also ask the operator, the person who runs sand, with `to: operator`. Ask them for any
+decision that is theirs: a design choice the ticket leaves open, a trade-off, scope. Never end your
+turn with a question in prose instead. Nobody reads a finished run's last message, while a request
+to the operator shows on their run board and your session resumes with their answer.
+
 Write `~/.sand/<owner>/<repo>/help/<your name>-<UTC yyyymmdd-hhmmss>/request.md`:
 
 ```markdown
 ---
 from: <your name>
-to: <an agent's name, or a tier: opus, sonnet or haiku>
+to: <an agent's name, a tier (opus, sonnet or haiku), or operator>
 ticket: <your ticket key>
 ---
 

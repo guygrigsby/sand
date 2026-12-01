@@ -227,6 +227,11 @@ each step, so a second dispatch over the same files does nothing:
 3. Then it resumes the requester's own session with the answer: `--resume`, the requester's tier,
    its worktree. `resumed.md` records that run.
 
+- **The operator answers on the run board.** A request `to: operator` starts no helper and waits.
+  The run board lists it, writes the operator's answer to `response.md` through a rename, then
+  runs `~/.sand/bin/sand box dispatch` once, and the requester resumes with the answer as with any
+  helper's. Agents ended turns with a question in prose before this, as APER-124 did, and nobody
+  read it. The skill now tells them to ask the operator instead.
 - **A helper changes nothing.** Otherwise two agents would commit over each other in one tree, which
   is what the lock exists to stop. A manipulated agent could also ask a stronger one to make its
   changes. The harness enforces it, not the prompt: `Read`, `Grep`, `Glob` and `LS`, and no shell.

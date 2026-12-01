@@ -50,6 +50,10 @@ const (
 	helperNotTools = "Edit,Write,NotebookEdit,Bash"
 )
 
+// operatorName is the person who drives the box, as the `to` of a help request. Its answer
+// comes from the run board, not from a run.
+const operatorName = "operator"
+
 // runIDRe is the shape runID makes. A run id read from a marker is checked against it before it
 // is joined into a path.
 var runIDRe = regexp.MustCompile(`\A[0-9]{8}-[0-9]{6}-[0-9a-f]{6}\z`)
@@ -371,6 +375,11 @@ func stepHelp(base string, repo Target, dir string, out io.Writer) error {
 	if ticket == "" || frontMatterValue(ticket, "agent") != from {
 		return refuse(fmt.Sprintf("No help: %s is not the agent on ticket %q.", from, key))
 	}
+	// A question for the operator waits for the run board to write response.md. The step after
+	// that, resuming the requester, is the same as for an agent's answer.
+	if to == operatorName {
+		return nil
+	}
 	var helper rosterAgent
 	if tier, ok := parseTier(to); ok {
 		for _, a := range roster {
@@ -388,7 +397,7 @@ func stepHelp(base string, repo Target, dir string, out io.Writer) error {
 	}
 	switch {
 	case helper.Name == "":
-		return refuse(fmt.Sprintf("No help: %q is not an agent on the roster or a tier (opus, sonnet, haiku).", to))
+		return refuse(fmt.Sprintf("No help: %q is not an agent on the roster, a tier (opus, sonnet, haiku) or operator.", to))
 	case helper.Name == from:
 		return refuse("No help: an agent cannot ask itself.")
 	}

@@ -309,3 +309,32 @@ func TestDispatchLocksATreeByThePathGitRecorded(t *testing.T) {
 		t.Errorf("a second spelling of the tree got lock %s", got)
 	}
 }
+
+// A question for the operator starts no helper: it waits for the run board to write the answer,
+// and the next dispatch resumes the requester with it.
+func TestDispatchWaitsForTheOperatorsAnswerThenResumes(t *testing.T) {
+	base, _, calls := dispatchBox(t)
+	req := helpRequest(t, base, "shedu-4", "---\nfrom: shedu\nto: operator\nticket: PLAT-1\n---\n\nWrap every client, or only the dialer?\n")
+	if err := Dispatch(base, os.Stdout); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"helper.md", "response.md", "resumed.md"} {
+		if _, err := os.Stat(filepath.Join(req, f)); err == nil {
+			t.Errorf("wrote %s before the operator answered", f)
+		}
+	}
+	if b, _ := os.ReadFile(calls); len(b) > 0 {
+		t.Errorf("started a run for an operator's question:\n%s", b)
+	}
+	// The run board writes the answer the way it writes every file: through a rename.
+	if err := writeAtomic(filepath.Join(req, "response.md"), "---\nhelper: operator\noutcome: answered\n---\n\nOnly the dialer for now.\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Dispatch(base, os.Stdout); err != nil {
+		t.Fatal(err)
+	}
+	waitForEnd(t, base, filepath.Join(req, "resumed.md"))
+	if got := read(t, calls); !strings.Contains(got, "--resume 11111111-1111-4111-8111-111111111111") || !strings.Contains(got, "Only the dialer for now.") {
+		t.Errorf("the requester was not resumed with the operator's answer:\n%s", got)
+	}
+}
