@@ -605,15 +605,28 @@ func moveInbox(cfg Config, inbox, f, to, why string) {
 }
 
 // checkAudit is the gate before a ticket's PR opens: GLM's audit has run, and the agent's session
-// that took its findings in has ended. A failed audit says what to do in its own audit.md.
+// that took its findings in has ended. The marker files are the audited agent's to write, so the
+// gate also checks what a dispatched audit leaves: an audit run on record for this ticket whose
+// log holds a report, and a resume run for it that has ended. That stops a careless or lazy
+// forgery. It is not a boundary: everything on the box runs as one user, which could write the
+// runs too (docs/workflow.md).
 func checkAudit(cfg Config, target Target) error {
 	dir := target.ticketPath(cfg.RemoteDir, target.Ticket)
-	runs := path.Join(cfg.RemoteDir, segment(target.Owner), segment(target.Repo), "runs")
+	runs := remoteQuote(path.Join(cfg.RemoteDir, segment(target.Owner), segment(target.Repo), "runs"))
+	ticket := shellQuote("ticket: " + target.Ticket)
+	id := `[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]`
 	remote := "cd " + remoteQuote(dir) + " 2>/dev/null || exit 0; " +
+		`if [ -e dispatch-error.md ]; then echo error; cat dispatch-error.md; exit 0; fi; ` +
 		`if [ ! -e audit.md ]; then echo none; exit 0; fi; ` +
 		`if grep -q '^outcome: failed' audit.md; then echo failed; cat audit.md; exit 0; fi; ` +
-		`r=$(sed -n 's/^run: //p' audit-resumed.md 2>/dev/null); ` +
-		`if [ -z "$r" ]; then echo answering; elif [ "$r" = none ] || [ -e ` + remoteQuote(runs) + `/"$r"/end.md ]; then echo done; else echo answering; fi`
+		`fm() { sed -n "2,/^---$/s/^$1: //p" "$2"; }; ` +
+		`a=$(fm run audit.md); case $a in ` + id + `) ;; *) echo forged; exit 0 ;; esac; ` +
+		`grep -q '^kind: audit$' ` + runs + `/"$a"/run.md && grep -qxF ` + ticket + ` ` + runs + `/"$a"/run.md && ` +
+		`grep -q 'AUDIT REPORT' ` + runs + `/"$a"/log || { echo forged; exit 0; }; ` +
+		`r=$(fm run audit-resumed.md 2>/dev/null); ` +
+		`case $r in "") echo answering; exit 0 ;; none) echo done; exit 0 ;; ` + id + `) ;; *) echo forged; exit 0 ;; esac; ` +
+		`grep -q '^kind: resume$' ` + runs + `/"$r"/run.md && grep -qxF ` + ticket + ` ` + runs + `/"$r"/run.md || { echo forged; exit 0; }; ` +
+		`if [ -e ` + runs + `/"$r"/end.md ]; then echo done; else echo answering; fi`
 	out, err := boxShell(cfg.Host, remote).Output()
 	if err != nil {
 		return fmt.Errorf("reading %s's audit on %s: %w", target.Ticket, cfg.Host, err)
@@ -624,6 +637,13 @@ func checkAudit(cfg Config, target Target) error {
 		return nil
 	case "failed":
 		return fmt.Errorf("%s's audit failed, so its PR does not open:\n%s", target.Ticket, indent(frontMatterBody(rest), "  "))
+	case "error":
+		return fmt.Errorf("the box's dispatcher cannot take %s's next step, so its PR does not open:\n%s",
+			target.Ticket, indent(frontMatterBody(rest), "  "))
+	case "forged":
+		return fmt.Errorf("%s's audit markers do not match an audit the dispatcher ran, so its PR does not open. "+
+			"Delete audit-run.md, audit.md and audit-resumed.md in %s:%s, then `sand dispatch` audits it again",
+			target.Ticket, cfg.Host, dir)
 	case "answering":
 		return fmt.Errorf("%w: its agent is still answering its audit", errNothingToDo)
 	}

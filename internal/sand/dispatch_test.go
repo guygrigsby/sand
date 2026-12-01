@@ -155,17 +155,14 @@ func fakeAuditor(t *testing.T, report string) string {
 // A finished branch with a PR description is audited by GLM, and its agent's session resumes
 // with the findings, so `up` opens a PR whose findings have been answered.
 func TestDispatchAuditsAFinishedBranchAndResumesItsAgent(t *testing.T) {
-	base, _, calls := dispatchBox(t)
-	tdir := filepath.Join(base, "o", "r", "tickets", "PLAT-1")
-	if err := os.WriteFile(filepath.Join(tdir, "pr-description.md"), []byte("Fixes it.\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	base, worktree, calls := dispatchBox(t)
+	tdir := finishedTicket(t, base, worktree)
 	auditCalls := fakeAuditor(t, "AUDIT REPORT\n1. leak.go:12 the fd is not closed on error. High.")
 	if err := Dispatch(base, os.Stdout); err != nil {
 		t.Fatal(err)
 	}
 	waitForEnd(t, base, filepath.Join(tdir, "audit-run.md"))
-	if got := read(t, auditCalls); !strings.Contains(got, "--model") || !strings.Contains(got, "git diff") {
+	if got := read(t, auditCalls); !strings.Contains(got, "--model") || !strings.Contains(got, "diff.patch") {
 		t.Errorf("the auditor was not given a model and the branch's diff:\n%s", got)
 	}
 	if err := Dispatch(base, os.Stdout); err != nil {
@@ -183,11 +180,8 @@ func TestDispatchAuditsAFinishedBranchAndResumesItsAgent(t *testing.T) {
 // pi exits 0 when it never reached a model, so a report without its first line is a failed
 // audit: recorded, and the agent is not resumed with an error message as findings.
 func TestDispatchRecordsAnAuditThatNeverRanAsFailed(t *testing.T) {
-	base, _, calls := dispatchBox(t)
-	tdir := filepath.Join(base, "o", "r", "tickets", "PLAT-1")
-	if err := os.WriteFile(filepath.Join(tdir, "pr-description.md"), []byte("Fixes it.\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	base, worktree, calls := dispatchBox(t)
+	tdir := finishedTicket(t, base, worktree)
 	fakeAuditor(t, "Use /login to log into a provider")
 	if err := Dispatch(base, os.Stdout); err != nil {
 		t.Fatal(err)
@@ -201,5 +195,117 @@ func TestDispatchRecordsAnAuditThatNeverRanAsFailed(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(calls); strings.Contains(string(b), "--resume") {
 		t.Error("resumed the agent with a failed audit")
+	}
+}
+
+// git diff, show, log and status all take --output=<file>, and git runs a diff driver the
+// requester can set in .git/config, so allowing any git command lets a helper write. A helper
+// gets read tools and nothing that runs.
+func TestHelperToolsRunNothing(t *testing.T) {
+	if strings.Contains(helperTools, "Bash") {
+		t.Errorf("helper tools %q allow a shell command", helperTools)
+	}
+}
+
+// gitBox makes the fixture's worktree a real repository with one commit over its base, so the
+// dispatcher can compute the diff the auditor reads.
+func gitBox(t *testing.T, worktree string) string {
+	t.Helper()
+	mustRun(t, worktree, "git", "init", "--quiet", "--initial-branch=main")
+	for _, kv := range [][2]string{{"user.name", "t"}, {"user.email", "t@example.invalid"}} {
+		mustRun(t, worktree, "git", "config", kv[0], kv[1])
+	}
+	commit(t, worktree, "a.txt", "a\n", "base")
+	base := mustRun(t, worktree, "git", "rev-parse", "HEAD")
+	commit(t, worktree, "a.txt", "a\nfix\n", "the fix")
+	return base
+}
+
+// The auditor reads a diff the dispatcher wrote, with git's external diff tools off, and has no
+// shell of its own.
+func TestAuditorReadsAPreparedDiffWithNoShell(t *testing.T) {
+	base, worktree, _ := dispatchBox(t)
+	baseCommit := gitBox(t, worktree)
+	tdir := filepath.Join(base, "o", "r", "tickets", "PLAT-1")
+	tmd := strings.Replace(read(t, filepath.Join(tdir, "ticket.md")), "base_commit: abc123", "base_commit: "+baseCommit, 1)
+	if err := os.WriteFile(filepath.Join(tdir, "ticket.md"), []byte(tmd), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tdir, "pr-description.md"), []byte("Fixes it.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	calls := fakeAuditor(t, "AUDIT REPORT\nNo findings.")
+	if err := Dispatch(base, os.Stdout); err != nil {
+		t.Fatal(err)
+	}
+	waitForEnd(t, base, filepath.Join(tdir, "audit-run.md"))
+	got := read(t, calls)
+	if strings.Contains(got, "bash") {
+		t.Errorf("the auditor has a shell:\n%s", got)
+	}
+	run := frontMatterValue(read(t, filepath.Join(tdir, "audit-run.md")), "run")
+	diff := read(t, filepath.Join(base, "o", "r", "runs", run, "diff.patch"))
+	if !strings.Contains(diff, "+fix") || !strings.Contains(got, "diff.patch") {
+		t.Errorf("the auditor was not pointed at the branch's diff:\ndiff: %q\nargs: %s", diff, got)
+	}
+}
+
+// A path into tickets/ or runs/ built from a front-matter value is checked first.
+func TestDispatchRefusesAHelpRequestForAKeyThatIsAPath(t *testing.T) {
+	base, _, _ := dispatchBox(t)
+	req := helpRequest(t, base, "shedu-3", "---\nfrom: shedu\nto: opus\nticket: ../../x\n---\n\nHelp?\n")
+	if err := Dispatch(base, os.Stdout); err != nil {
+		t.Fatal(err)
+	}
+	if resp := read(t, filepath.Join(req, "response.md")); !strings.Contains(resp, "not a ticket key") {
+		t.Errorf("response.md:\n%s", resp)
+	}
+}
+
+// A step that fails for a reason a retry will not fix says so where `up` and the page look,
+// rather than failing silently on every dispatch.
+func TestDispatchRecordsAStepThatKeepsFailing(t *testing.T) {
+	base, worktree, _ := dispatchBox(t)
+	tdir := finishedTicket(t, base, worktree)
+	saved := auditHarness
+	auditHarness = []string{"sand-no-such-auditor"}
+	t.Cleanup(func() { auditHarness = saved })
+	_ = Dispatch(base, os.Stdout)
+	if e := read(t, filepath.Join(tdir, "dispatch-error.md")); !strings.Contains(e, "sand-no-such-auditor") {
+		t.Errorf("dispatch-error.md:\n%s", e)
+	}
+}
+
+// finishedTicket makes PLAT-1's worktree a repository with work over its base, points ticket.md
+// at that base, and writes the PR description that says the agent is done.
+func finishedTicket(t *testing.T, base, worktree string) string {
+	t.Helper()
+	baseCommit := gitBox(t, worktree)
+	tdir := filepath.Join(base, "o", "r", "tickets", "PLAT-1")
+	tmd := strings.Replace(read(t, filepath.Join(tdir, "ticket.md")), "base_commit: abc123", "base_commit: "+baseCommit, 1)
+	if err := os.WriteFile(filepath.Join(tdir, "ticket.md"), []byte(tmd), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tdir, "pr-description.md"), []byte("Fixes it.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return tdir
+}
+
+// ticket.md's worktree path is the agent's to edit, and the lock is named from a path, so a
+// second spelling of one tree would give it a second lock and two writers. Dispatch takes the path
+// git recorded for the tree instead.
+func TestDispatchLocksATreeByThePathGitRecorded(t *testing.T) {
+	primary := t.TempDir()
+	mustRun(t, primary, "git", "init", "--quiet", "--initial-branch=main")
+	for _, kv := range [][2]string{{"user.name", "t"}, {"user.email", "t@example.invalid"}} {
+		mustRun(t, primary, "git", "config", kv[0], kv[1])
+	}
+	commit(t, primary, "a.txt", "a\n", "base")
+	wt := filepath.Join(t.TempDir(), "PLAT-1")
+	mustRun(t, primary, "git", "worktree", "add", "--quiet", "-b", "kim/PLAT-1-x", wt)
+	spelled := filepath.Join(filepath.Dir(wt), ".", "PLAT-1") + "/."
+	if got := dispatchCheckout(spelled).lock("/b", "r"); got != (boxCheckout{dir: wt, linked: true}).lock("/b", "r") {
+		t.Errorf("a second spelling of the tree got lock %s", got)
 	}
 }

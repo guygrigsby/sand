@@ -229,7 +229,19 @@ each step, so a second dispatch over the same files does nothing:
 
 - **A helper changes nothing.** Otherwise two agents would commit over each other in one tree, which
   is what the lock exists to stop. A manipulated agent could also ask a stronger one to make its
-  changes. The harness enforces it, not the prompt.
+  changes. The harness enforces it, not the prompt: `Read`, `Grep`, `Glob` and `LS`, and no shell.
+  A security review found the first version allowed `git diff`, `show`, `log` and `status`, which
+  all take `--output=<file>`, and git runs any diff driver the requester's `.git/config` names.
+- **Agents are not isolated from each other, and nothing here pretends they are.** Every agent,
+  helper, auditor and the dispatcher runs as the box's one user. So an agent can write another's
+  help request or response, or edit its own `ticket.md` and `run.md`, which dispatch reads to find
+  the worktree and the session to resume. Dispatch checks what it can: keys and run ids against
+  their shapes, the requester against the ticket's agent, and each tree's lock by git's own
+  record of the path. Those checks stop mistakes and lazy misuse. Real separation would take a
+  user per agent, and nothing in sand's threat model needs one yet. The boundary that holds is
+  the ring's: no credential on the box, signing and publishing on the Mac.
+- **A step that keeps failing says so.** Its error goes to `dispatch-error.md` in the help or ticket
+  directory, which `up` shows, rather than repeating unseen on every dispatch.
 - **The requester ends its turn rather than waiting.** A headless agent polling for a file burns
   tokens and holds the worktree's lock, which the helper needs. Resuming the session by the id sand
   gave it costs nothing while the helper works.
@@ -245,6 +257,15 @@ audit: `pi` at `audit_model` (GLM-5.3 by default), in the worktree under its loc
 or to answer. `sand up` opens the ticket's PR only once that run has ended, and until then lists it
 as waiting.
 
+- **The auditor has no shell.** The dispatcher writes the branch's diff and commits to
+  `diff.patch` and `commits.txt` in the audit's run directory. It runs git with external diffs,
+  textconv and fsmonitor off, because the audited agent can set those in its `.git/config`. The
+  auditor gets `read`, `grep`, `find` and `ls`.
+- **The gate checks the runs, not only the markers.** `up` wants an audit run on record for the
+  ticket whose log holds a report, and an ended resume run for it, besides `audit.md` and
+  `audit-resumed.md`. A review showed the audited agent could write those two markers itself and
+  open its PR unaudited. Under one box user the runs can be forged too, so this stops careless
+  forgery, not a determined agent: the operator still reads every PR before it leaves draft.
 - **A report must begin with `AUDIT REPORT`.** `pi` exits 0 when it never reached a model and prints
   its error as the output. That once read as a finished audit. Without the line, audit.md records
   `outcome: failed` with the output, the agent is not resumed with an error message as findings,
