@@ -211,8 +211,14 @@ func eachBoxBranch(cmd *cobra.Command, fn func(boxBranch) error) error {
 			key, ok := ticketFromBranch(cfg.BranchPrefix, b.target.Branch)
 			return !ok || key != flagTicket
 		})
-		if len(branches) == 0 {
+		switch len(branches) {
+		case 0:
 			return fmt.Errorf("no branch on %s is ticket %s's", cfg.Host, flagTicket)
+		case 1:
+		default:
+			// One approval names one ticket and covers one branch, never every branch that reads as it.
+			return fmt.Errorf("%d branches on %s read as ticket %s (%s and %s); publish one by its PR", len(branches),
+				cfg.Host, flagTicket, branches[0].target.Branch, branches[1].target.Branch)
 		}
 	}
 	var o outcomes

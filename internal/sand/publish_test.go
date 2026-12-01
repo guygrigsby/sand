@@ -45,6 +45,12 @@ func TestUpForOneTicket(t *testing.T) {
 	if err := eachBoxBranch(nil, func(boxBranch) error { return nil }); err == nil || !strings.Contains(err.Error(), "PLAT-8") {
 		t.Errorf("no branch for the ticket: %v", err)
 	}
+	// One Approve covers one branch: two that read as the ticket are refused, not both published.
+	mustRun(t, box, "git", "worktree", "add", "-b", "guy/PLAT-7-again", filepath.Join(t.TempDir(), "again"))
+	flagTicket, seen = "PLAT-7", nil
+	if err := eachBoxBranch(nil, func(b boxBranch) error { seen = append(seen, b.target.Branch); return nil }); err == nil || len(seen) > 0 {
+		t.Errorf("two branches for PLAT-7: err %v, worked %v", err, seen)
+	}
 }
 
 // publishBox is a box with PLAT-7 finished: its ticket, title and description.
