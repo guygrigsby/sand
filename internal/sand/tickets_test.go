@@ -768,3 +768,36 @@ func TestCheckAuditTreatsAFailedResumeAsNotAnswered(t *testing.T) {
 		t.Errorf("want the failed resume reported, got %v", err)
 	}
 }
+
+// A ticket's PR opens as a draft, after its audit, from a ticket the operator confirmed at intake,
+// so `up` signs and opens it without asking, with or without --yes.
+func TestUpOpensATicketsDraftPRWithoutAsking(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, ghLog := harness(t)
+	box, _, _ := boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	branch := "kim/PLAT-1-fix-the-leak"
+	wt := filepath.Join(t.TempDir(), "PLAT-1")
+	mustRun(t, box, "git", "worktree", "add", "-b", branch, wt)
+	commit(t, wt, "leak.txt", "fixed\n", "leak: close the fd")
+	mustRun(t, dir, "git", "config", "url."+wt+".insteadOf", "box:"+wt)
+	tdir := filepath.Join(base, "o", "r", "tickets", "PLAT-1")
+	if err := os.MkdirAll(tdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	auditDone(t, base, "PLAT-1")
+	for name, body := range map[string]string{"pr-title.txt": "Close it\n", "pr-description.md": "Closes it.\n"} {
+		if err := os.WriteFile(filepath.Join(tdir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := upCmd()
+	cmd.SetIn(strings.NewReader("")) // nobody to answer
+	out := captureStdout(t)
+	if err := runUp(cmd, nil); err != nil {
+		t.Fatalf("up: %v\n%s", err, out())
+	}
+	if log := read(t, ghLog); !strings.Contains(log, "--head\n"+branch+"\n") || !strings.Contains(log, "\n--draft\n") {
+		t.Errorf("did not open the ticket's draft PR without being asked:\n%s\n%s", log, out())
+	}
+}

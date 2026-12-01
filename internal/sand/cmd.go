@@ -401,8 +401,11 @@ func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
 		fmt.Println("dry run: nothing gets rewritten, pushed or posted")
 	}
 	// A branch with no PR is one the box put forward, so opening it is asked whatever --yes says:
-	// that flag answers for work the operator already has a PR for.
-	if create && !flagDryRun && !confirm(bufio.NewReader(cmd.InOrStdin()), os.Stdout,
+	// that flag answers for work the operator already has a PR for. A ticket's is the exception:
+	// the operator confirmed the ticket at intake, its audit has been answered, and it opens as a
+	// draft, which asks nobody for review until the operator marks it ready (ADR 0001).
+	unattended := create && target.Ticket != ""
+	if create && !unattended && !flagDryRun && !confirm(bufio.NewReader(cmd.InOrStdin()), os.Stdout,
 		fmt.Sprintf("\nSign and push %s and open it as a PR with the title and body above?", branch)) {
 		return fmt.Errorf("%w: not opened", errNothingToDo)
 	}
@@ -413,7 +416,7 @@ func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
 		Branch:            branch,
 		Remote:            flagRemote,
 		Base:              flagBase,
-		Yes:               flagYes,
+		Yes:               flagYes || unattended,
 		AllowOtherAuthors: flagOtherAuth,
 		Box:               boxURL,
 		BoxHost:           boxHost,

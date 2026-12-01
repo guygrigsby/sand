@@ -29,6 +29,9 @@ branch without one.
   one terminal with every line prefixed by its branch. Signing stays one branch at a time: every
   run writes refs in one Mac repo and goes through one gpg agent and one pinentry, so in parallel
   they would fight over both. Replies go out one at a time for GitHub's rate limits (`betweenPosts`).
+- **A ticket's draft PR opens without asking.** The operator confirmed the ticket at intake, its
+  audit was answered, and a draft asks nobody for review, so `up` signs and opens it with no
+  prompt, `--yes` or not (ADR 0001). Every other box branch with no PR still asks, below.
 - **`--yes` answers only for branches with an open PR.** Those are work the operator is already in
   a loop with. A branch without one is something the box put forward, and the box is where an
   agent with its own git config runs. So `sign` shows its diffstat and asks, and `up` shows the

@@ -99,7 +99,15 @@ The UI reads the files and comes after all four.
   appears: at that point a box-side binary would be one install instead of three files.
 - Stacked tickets stay unsupported (ADR to come with the stacks work).
 
-## Open decision: unattended signing
+## Decided: unattended signing for ticket draft PRs
+
+Guy decided on 2026-12-01: a ticket's PR opens as a draft, so `sand up` signs and opens it without
+asking, with or without `--yes`. What still holds is the operator confirming the ticket at intake,
+the GLM audit answered before the PR opens, the commit-author check, and the draft itself, which
+asks nobody for review until the operator marks it ready. A box branch with no PR that is not a
+ticket still asks, since nobody chose it. Under one box user an agent could dress a branch up as a
+ticket. The draft and the operator's read before ready are what catch that. The options as they
+were weighed:
 
 Publishing a draft PR signs the agent's commits. Signing today asks the operator to vouch for the
 diffstat first (`docs/signing.md`), and an event-driven publish has nobody to ask. Options:
