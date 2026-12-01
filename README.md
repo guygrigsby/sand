@@ -91,7 +91,7 @@ work branch.
 Give Jira tickets to agents from the Mac:
 
     sand new tickets.csv          # every ticket in a Jira CSV export, each to its own agent
-    sand new --inbox              # the CSVs uploaded from the run board, asking about each
+    sand new --inbox              # every repo's CSVs uploaded from the run board, from anywhere
     sand new                      # one ticket, typed or pasted at the prompt
 
 Each ticket gets a worktree on the box at `~/projects/<repo>-worktrees/<key>`, a branch

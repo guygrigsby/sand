@@ -331,11 +331,15 @@ func TestNewFromInboxConsumesEveryFile(t *testing.T) {
 	}
 }
 
-// A symlinked inbox could point one repo's uploads at another repo's agents.
-func TestNewFromInboxRefusesASymlinkedInbox(t *testing.T) {
+// A symlinked inbox could point one repo's uploads at another repo's agents. It is skipped, with
+// a warning, and every other repo's inbox is still taken.
+func TestNewFromInboxSkipsASymlinkedInbox(t *testing.T) {
 	base, _ := harness(t)
 	t.Setenv("SAND_BRANCH_PREFIX", "kim")
 	elsewhere := t.TempDir()
+	if err := os.WriteFile(filepath.Join(elsewhere, "20261130-100000-a.csv"), []byte("Issue key,Summary\nPLAT-1,x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(filepath.Join(base, "o", "r"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -345,8 +349,46 @@ func TestNewFromInboxRefusesASymlinkedInbox(t *testing.T) {
 	flagInbox = true
 	t.Cleanup(func() { flagInbox = false })
 	captureStdout(t)
-	if err := runNew(nil, strings.NewReader("y\n")); err == nil || !strings.Contains(err.Error(), "symlink") {
-		t.Fatalf("want a symlink refusal, got %v", err)
+	if err := runNew(nil, strings.NewReader("y\n")); err != nil {
+		t.Fatalf("one linked inbox stopped the run: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(elsewhere, "20261130-100000-a.csv")); err != nil {
+		t.Errorf("took a file through a symlinked inbox: %v", err)
+	}
+}
+
+// The run board writes one inbox per repo, and the operator runs this wherever they are. It used
+// to read only the inbox of the checkout it ran in, so an aperture upload sat unseen while it ran
+// in sand's. Every repo's inbox is taken, and the repo comes from the inbox's path.
+func TestNewFromInboxTakesEveryRepoWhereverItRuns(t *testing.T) {
+	base, ghLog := harness(t)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	t.Chdir(t.TempDir()) // not a checkout of anything
+	other := filepath.Join(base, "tailscale", "aperture", "inbox")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name := "20261130-234634-Tailscale-1.csv"
+	if err := os.WriteFile(filepath.Join(other, name), []byte("Issue key,Summary\nAPER-124,No-egress hardening\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	flagInbox = true
+	t.Cleanup(func() { flagInbox = false })
+	out := captureStdout(t)
+	if err := runNew(nil, strings.NewReader("n\n")); err != nil {
+		t.Fatalf("new --inbox: %v\n%s", err, out())
+	}
+	printed := out()
+	for _, want := range []string{"tailscale/aperture", "APER-124  No-egress hardening"} {
+		if !strings.Contains(printed, want) {
+			t.Errorf("output missing %q:\n%s", want, printed)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(other, "rejected", name+".error")); err != nil || !strings.Contains(string(got), "declined") {
+		t.Errorf("the aperture file was not taken: %q %v", got, err)
+	}
+	if b, _ := os.ReadFile(ghLog); strings.Contains(string(b), "repo view") {
+		t.Error("asked gh which repo this is; the inbox's path already says")
 	}
 }
 

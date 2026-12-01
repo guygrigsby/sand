@@ -141,7 +141,7 @@ func newCmd() *cobra.Command {
 	c.Flags().BoolVar(&flagDryRun, "dry-run", false, "show what would be created, change nothing")
 	c.Flags().StringVar(&flagAgent, "agent", "", "run this command on the box instead of the configured harness")
 	c.Flags().StringVar(&flagRepoDir, "repo-dir", "", "repo checkout on the box (default ~/projects/<repo>)")
-	c.Flags().BoolVar(&flagInbox, "inbox", false, "take the CSVs waiting in the box's inbox, asking about each")
+	c.Flags().BoolVar(&flagInbox, "inbox", false, "take the CSVs waiting in every repo's inbox on the box, asking about each")
 	return c
 }
 

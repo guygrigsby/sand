@@ -161,13 +161,18 @@ opens each as a draft PR. The model and its decisions: `docs/specs/tickets.md`, 
   and every other column stay Jira's business. Jira repeats some headers; the first wins. One bad
   row fails the whole file and names the row: a batch half imported is harder to reason about
   than fixing one line and running it again.
-- **`sand new --inbox` takes the CSVs the run board left on the box**, in
-  `<remote_dir>/<owner>/<repo>/inbox/`, one file at a time. It first claims every waiting file by renaming it
+- **`sand new --inbox` takes the CSVs the run board left on the box, for every repo, from
+  anywhere.** It reads every `<remote_dir>/<owner>/<repo>/inbox/`, and the repo comes from that
+  path, not from the checkout it runs in. It used to read only the current checkout's inbox, so an
+  aperture upload sat unseen while it ran in sand's checkout. That happened twice, and each time
+  the message said only "nothing waiting". The run board writes one inbox per repo, so its consumer
+  reads all of them, one file at a time. It first claims every waiting file by renaming it
   `F.taking`, which the page will not edit, so `done/` records exactly what was asked about. Then
   it lists the tickets, asks, assigns, and moves the file to `done/`. A declined file, or one that does not parse, moves to
   `rejected/` with `F.error` saying why. The file moves only after its tickets are assigned, so a
-  run that dies leaves it waiting, and the rerun skips keys already assigned. A symlinked inbox or
-  repo directory is refused, so one upload cannot start agents in another repo's checkout.
+  run that dies leaves it waiting, and the rerun skips keys already assigned. A symlinked owner,
+  repo or inbox directory is skipped with a warning, so one upload cannot start agents in another
+  repo's checkout, and one bad directory does not stop the other repos.
   `docs/specs/tickets.md` has the layout the page writes.
 - **A CSV's tickets are listed and asked about before anything is assigned.** A CSV can come
   from the box's inbox, which any agent there can write, and every ticket becomes an agent's

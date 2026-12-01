@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -252,16 +253,16 @@ func runNew(args []string, in io.Reader) error {
 	if _, err := ticketLink(cfg, "KEY-1"); err != nil {
 		return err
 	}
+	answers := bufio.NewReader(in)
+	if flagInbox {
+		if len(args) > 0 || flagRepoDir != "" {
+			return fmt.Errorf("--inbox takes every repo's CSVs from the box, so it takes no file and no --repo-dir")
+		}
+		return newFromInbox(cfg, answers)
+	}
 	repo, err := currentRepo()
 	if err != nil {
 		return err
-	}
-	answers := bufio.NewReader(in)
-	if flagInbox {
-		if len(args) > 0 {
-			return fmt.Errorf("--inbox takes the CSVs from the box; name a file or pass --inbox, not both")
-		}
-		return newFromInbox(cfg, repo, answers)
 	}
 	var tickets []Ticket
 	if len(args) > 0 {
@@ -432,32 +433,66 @@ func workPrompt(t Ticket, agent, branch, dir string) string {
 // command lines, quoted, and anything else in the inbox is not ours to read.
 var inboxName = regexp.MustCompile(`\A[A-Za-z0-9][A-Za-z0-9._-]*\.csv\z`)
 
-// newFromInbox takes every CSV waiting in the box's inbox. Any agent on the box can write
-// there, so each file's tickets are shown and asked about, and nothing is assigned on its own.
+// newFromInbox takes every CSV waiting in every repo's inbox on the box, whichever checkout it
+// runs in. The run board writes one inbox per repo, and reading only the inbox of the checkout
+// it ran in left an aperture upload unseen while it ran in sand's. The repo comes from the
+// inbox's path, `<owner>/<repo>/inbox`, so nothing asks gh, and a Mac with no checkout of that
+// repo can still assign its tickets: they are worked on the box. A symlinked owner, repo or inbox
+// directory is skipped with a warning, so one upload cannot start agents in another repo's
+// checkout and one bad directory cannot stop the rest.
+func newFromInbox(cfg Config, answers *bufio.Reader) error {
+	list := "cd " + remoteQuote(cfg.RemoteDir) + " 2>/dev/null || exit 0; for d in */*/inbox; do " +
+		`[ -d "$d" ] || continue; o=${d%%/*}; r=${d#*/}; r=${r%/inbox}; ` +
+		`if [ -L "$o" ] || [ -L "$o/$r" ] || [ -L "$d" ]; then printf 'link\t%s\t%s\n' "$o" "$r"; continue; fi; ` +
+		`for f in "$d"/*.csv "$d"/*.csv.taking; do [ -f "$f" ] && [ ! -L "$f" ] && printf 'file\t%s\t%s\t%s\n' "$o" "$r" "${f##*/}"; done; ` +
+		`done; exit 0`
+	var stderr strings.Builder
+	listCmd := exec.Command(sshBin(), cfg.Host, list)
+	listCmd.Stderr = &stderr
+	out, err := listCmd.Output()
+	if err != nil {
+		return fmt.Errorf("reading the inboxes on %s: %w (%s)", cfg.Host, err, strings.TrimSpace(stderr.String()))
+	}
+	files := map[Target][]string{}
+	for l := range strings.SplitSeq(strings.TrimRight(string(out), "\n"), "\n") {
+		f := strings.Split(l, "\t")
+		switch {
+		case len(f) == 3 && f[0] == "link":
+			warn(fmt.Sprintf("%s:%s/%s/%s or its inbox is a symlink; skipped", cfg.Host, cfg.RemoteDir, f[1], f[2]))
+		case len(f) == 4 && f[0] == "file":
+			repo := Target{Owner: f[1], Repo: f[2]}
+			files[repo] = append(files[repo], f[3])
+		}
+	}
+	if len(files) == 0 {
+		fmt.Printf("nothing waiting in any inbox under %s:%s\n", cfg.Host, cfg.RemoteDir)
+		return nil
+	}
+	repos := slices.SortedFunc(maps.Keys(files), func(a, b Target) int { return strings.Compare(a.Slug(), b.Slug()) })
+	var errs []error
+	for _, repo := range repos {
+		fmt.Printf("\n=== %s\n", repo.Slug())
+		if err := takeInbox(cfg, repo, files[repo], answers); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", repo.Slug(), err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// takeInbox takes one repo's inbox files, names as listed: F waiting, or F.taking left claimed.
 //
 // A file is claimed before it is read: F is renamed F.taking, which the run board shows as being
 // taken and will not edit, so what was asked about is what moves to done/. A confirmed file moves
 // to done/F once its tickets are assigned. A declined one, or one that does not parse, moves to
 // rejected/F with F.error saying why. A run that dies leaves F.taking, and the next run takes it
 // again: it asks again, and keys already assigned are skipped then.
-func newFromInbox(cfg Config, repo Target, answers *bufio.Reader) error {
+func takeInbox(cfg Config, repo Target, listed []string, answers *bufio.Reader) error {
 	inbox := path.Join(cfg.RemoteDir, segment(repo.Owner), segment(repo.Repo), "inbox")
-	list := "d=" + remoteQuote(inbox) + `; ` +
-		`if [ -L "$d" ] || [ -L "$(dirname "$d")" ]; then echo "$d or its repo directory is a symlink" >&2; exit 3; fi; ` +
-		`cd "$d" 2>/dev/null || exit 0; for f in *.csv *.csv.taking; do [ -f "$f" ] && [ ! -L "$f" ] && printf '%s\n' "$f"; done; exit 0`
-	var stderr strings.Builder
-	listCmd := exec.Command(sshBin(), cfg.Host, list)
-	listCmd.Stderr = &stderr
-	out, err := listCmd.Output()
-	if err != nil {
-		return fmt.Errorf("reading the inbox on %s: %w (%s)", cfg.Host, err, strings.TrimSpace(stderr.String()))
-	}
 	// waiting and taken are file names without .taking: F.
 	var waiting, taken []string
-	for f := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+	for _, f := range listed {
 		base, claimed := strings.CutSuffix(f, ".taking")
 		switch {
-		case f == "":
 		case !inboxName.MatchString(base):
 			warn(fmt.Sprintf("%s:%s/%s is not an inbox file name; skipped", cfg.Host, inbox, f))
 		case claimed:
@@ -467,7 +502,6 @@ func newFromInbox(cfg Config, repo Target, answers *bufio.Reader) error {
 		}
 	}
 	if len(waiting)+len(taken) == 0 {
-		fmt.Printf("nothing waiting in %s:%s\n", cfg.Host, inbox)
 		return nil
 	}
 	if flagDryRun {
@@ -524,7 +558,7 @@ func newFromInbox(cfg Config, repo Target, answers *bufio.Reader) error {
 	if len(tickets) == 0 {
 		return nil
 	}
-	err = assignTickets(cfg, repo, tickets)
+	err := assignTickets(cfg, repo, tickets)
 	for _, f := range confirmed {
 		moveInbox(cfg, inbox, f, "done", "")
 	}
