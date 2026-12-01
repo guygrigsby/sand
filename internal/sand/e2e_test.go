@@ -78,6 +78,7 @@ case "$*" in
     touch "$GH_CREATED"
     echo 'https://github.com/o/r/pull/42'
     ;;
+  *"pr close"*) ;;
   *"pr list"*"--state closed"*) if [ -n "$GH_PR_CLOSED" ]; then cat "$GH_PR_CLOSED"; else echo '[]'; fi ;;
   *"pr list"*)
     if [ -n "$GH_PR_LIST" ]; then cat "$GH_PR_LIST";

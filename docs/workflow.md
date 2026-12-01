@@ -299,6 +299,10 @@ restarts when it dies, logging to `~/Library/Logs/sand-watch.log`. Per event:
   finish. Five runs a ticket would make every success noise.
 - `inbox.waiting`: nothing of its own. It starts a sweep, and the sweep takes the upload.
 - `publish.requested`, the run board's Up: see below.
+- `ticket.withdrawn`, written by the run board after `withdrawn.md`: once the box shows the
+  withdrawal, every open PR on the ticket's own branch is closed with "Withdrawn on the run
+  board." and `publish.md` says `outcome: closed`. Only a branch named for that ticket, so a
+  forged event cannot close another PR.
 
 It also sweeps for merged tickets (above, under tickets) in the repos the `checkouts` config
 names, never every repo the box has a tickets directory for, since any agent can make one and

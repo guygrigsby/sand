@@ -19,7 +19,8 @@ the Mac. The first use he named is cleaning up a worktree once its PR merges.
    per line back. No listener on the box, no new credential: ssh is the authentication.
 2. **Events are facts, never commands.** A closed set of types, each with identifiers only, every one
    checked against its pattern: `run.ended {repo, run}`, `question.asked {repo, ticket, help}`,
-   `inbox.waiting {repo, file}`, `publish.requested {repo, ticket}`. Version 1. A line with an unknown
+   `inbox.waiting {repo, file}`, `publish.requested {repo, ticket}`, and since then `ticket.withdrawn
+   {repo, ticket}`. Version 1. A line with an unknown
    type, an unknown or missing field, a value off its pattern or over 1 KB is dropped and logged.
 3. **The Mac re-derives everything.** On an event it re-reads the box and GitHub itself and acts only
    through its existing gated commands. Every agent on the box can write what the page writes, so an

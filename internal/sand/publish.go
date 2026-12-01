@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -212,4 +213,40 @@ func runSand(dir string, args ...string) (string, error) {
 		return string(out), fmt.Errorf("%w\n%s", err, strings.Join(lines[max(0, len(lines)-8):], "\n"))
 	}
 	return string(out), nil
+}
+
+// closeWithdrawn answers a withdrawal on the run board: once the box shows withdrawn.md, every open
+// PR on the ticket's branch is closed, with a comment saying why, and publish.md records it. Only
+// a branch that is the ticket's own, by its name, so a forged event cannot close another PR.
+func closeWithdrawn(cfg Config, e Event, show func(title, msg string) error) error {
+	td := path.Join(cfg.RemoteDir, e.Repo, "tickets", e.Ticket)
+	out, err := readBox(cfg, "td="+remoteQuote(td)+`; [ -e "$td/withdrawn.md" ] && sed -n '2,/^---$/s/^branch: //p' "$td/ticket.md"; true`)
+	if err != nil {
+		return fmt.Errorf("reading ticket %s: %w", e.Ticket, err)
+	}
+	branch := strings.TrimSpace(out)
+	if key, ok := ticketFromBranch(cfg.BranchPrefix, branch); !ok || key != e.Ticket || !validBranch(branch) {
+		return nil // not withdrawn, or not a branch that is this ticket's
+	}
+	var open []struct {
+		Number      int    `json:"number"`
+		URL         string `json:"url"`
+		HeadRefName string `json:"headRefName"`
+	}
+	if err := ghJSON(&open, "pr", "list", "-R", e.Repo, "--head", branch, "--state", "open", "--json", "number,url,headRefName"); err != nil {
+		return fmt.Errorf("asking GitHub for %s's PR: %w", branch, err)
+	}
+	for _, pr := range open {
+		if pr.HeadRefName != branch {
+			continue
+		}
+		if _, err := gh("pr", "close", strconv.Itoa(pr.Number), "-R", e.Repo, "--comment", "Withdrawn on the run board."); err != nil {
+			return fmt.Errorf("closing #%d: %w", pr.Number, err)
+		}
+		show(e.Repo, fmt.Sprintf("%s: withdrawn, so #%d is closed", e.Ticket, pr.Number))
+		if err := writePublishRecord(cfg, td, "closed", pr.URL, "withdrawn"); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -161,3 +161,33 @@ func TestBoxTextCapTakesConcurrentWriters(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// A withdrawal on the run board closes the ticket's open PR, once the box shows the withdrawal,
+// and only a PR whose branch is that ticket's.
+func TestAWithdrawalClosesTheTicketsPR(t *testing.T) {
+	base, ghLog := harness(t)
+	t.Setenv("SAND_BRANCH_PREFIX", "guy")
+	cfg, _ := Resolve(flagHost, flagRemoteDir)
+	tdir := filepath.Join(base, "o", "r", "tickets", "APT-549")
+	os.MkdirAll(tdir, 0o755)
+	os.WriteFile(filepath.Join(tdir, "ticket.md"), []byte("---\nkey: APT-549\nbranch: guy/APT-549-fix\n---\n"), 0o644)
+	t.Setenv("GH_PR_LIST", writeTemp(t, `[{"number":3445,"url":"https://github.com/o/r/pull/3445","headRefName":"guy/APT-549-fix"}]`))
+	e := Event{Type: "ticket.withdrawn", Repo: "o/r", Ticket: "APT-549"}
+	show := func(string, string) error { return nil }
+	if err := handleEvent(cfg, e, show, &publishAsks{}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(ghLog); strings.Contains(string(b), "close") {
+		t.Fatal("closed a PR for a ticket the box does not show withdrawn")
+	}
+	os.WriteFile(filepath.Join(tdir, "withdrawn.md"), []byte("---\nreason: not now\n---\n"), 0o644)
+	if err := handleEvent(cfg, e, show, &publishAsks{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(read(t, ghLog), "close\n3445\n") {
+		t.Errorf("did not close #3445:\n%s", read(t, ghLog))
+	}
+	if got := read(t, filepath.Join(tdir, "publish.md")); !strings.Contains(got, "outcome: closed") || !strings.Contains(got, "pull/3445") {
+		t.Errorf("publish.md: %q", got)
+	}
+}

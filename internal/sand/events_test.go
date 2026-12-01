@@ -27,6 +27,7 @@ func TestParseEventTakesOnlyTheProtocol(t *testing.T) {
 		"wrong version":          `{"v":2,"id":"1","type":"run.ended","repo":"o/r","run":"20261201-100000-aaaaaa"}`,
 		"bad id":                 `{"v":1,"id":"a/b","type":"run.ended","repo":"o/r","run":"20261201-100000-aaaaaa"}`,
 		"trailing bytes":         good + ` {"v":1}`,
+		"withdrawn with a run":   `{"v":1,"id":"1","type":"ticket.withdrawn","repo":"o/r","ticket":"PLAT-1","run":"20261201-100000-aaaaaa"}`,
 		"too long":               `{"v":1,"id":"1","type":"run.ended","repo":"o/r","run":"` + strings.Repeat("a", 1100) + `"}`,
 	} {
 		if _, err := ParseEvent([]byte(line)); err == nil {

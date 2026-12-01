@@ -37,6 +37,7 @@ var eventFields = map[string][]string{
 	"question.asked":    {"ticket", "help"},
 	"inbox.waiting":     {"file"},
 	"publish.requested": {"ticket"},
+	"ticket.withdrawn":  {"ticket"},
 }
 
 var (
