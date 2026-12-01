@@ -30,8 +30,9 @@ Keep it true when behaviour changes, but the reasons belong in `docs/`.
                       +------ sand sign, after the push ----+
 
 Every step is the only machine that can do its step. The box has no signing key, no `gh`, no API
-token and a read-only git credential. It runs `sand` for one job only, `sand box dispatch`, which
-starts the next run when one ends and holds no credential. That binary and the skill its agent works
+token and a read-only git credential. It runs `sand` for two jobs only: `sand box dispatch`, which
+starts the next run when one ends, and `sand box events`, which feeds the Mac facts over the Mac's
+own ssh (ADR 0003). Neither holds a credential. That binary and the skill its agent works
 from are both written there over ssh by the Mac, from the Mac's own version. The Mac never edits code and never merges. Signing
 re-creates commits, so the rewrite has to go back to the box in the same command that made it, or
 the box builds on a lineage that no longer exists. Details and the failure modes: `docs/ring.md`.

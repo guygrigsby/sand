@@ -43,6 +43,12 @@ mv "$r/end.md.new" "$r/end.md"
 # requests and audits move without a clock or the Mac (ADR 0002). Its own unit, so this hook
 # returns at once. <base>/<owner>/<repo>/runs/<id> is where this run lives.
 b=$(cd "$r/../../../.." && pwd)
+# The Mac hears of it as a run.ended event (ADR 0003); `box events` checks it before sending.
+n=$(date +%s%N)
+mkdir -p "$b/events"
+printf '{"v":1,"id":"%s","type":"run.ended","repo":"%s/%s","run":"%s"}\n' "$n" \
+	"$(basename "$(dirname "$(dirname "$(dirname "$r")")")")" "$(basename "$(dirname "$(dirname "$r")")")" "$(basename "$r")" \
+	>"$b/events/.$n.tmp" && mv "$b/events/.$n.tmp" "$b/events/$n.json"
 if [ -x "$HOME/.sand/bin/sand" ]; then
 	systemd-run --user --quiet --collect --unit="sand-dispatch-$(date +%s%N)" \
 		-- "$HOME/.sand/bin/sand" box dispatch --remote-dir "$b" >/dev/null 2>&1 || true

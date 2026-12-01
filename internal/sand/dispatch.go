@@ -70,7 +70,19 @@ func boxCmd() *cobra.Command {
 		},
 	}
 	dispatch.Flags().StringVar(&base, "remote-dir", "", "the box's sand directory, ~/.sand")
-	c.AddCommand(dispatch)
+	events := &cobra.Command{
+		Use:   "events",
+		Short: "Send the Mac's sand watch every event, and forget each one it acks",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if base == "" {
+				return fmt.Errorf("no --remote-dir")
+			}
+			return boxEvents(base, cmd.InOrStdin(), cmd.OutOrStdout())
+		},
+	}
+	events.Flags().StringVar(&base, "remote-dir", "", "the box's sand directory, ~/.sand")
+	c.AddCommand(dispatch, events)
 	return c
 }
 

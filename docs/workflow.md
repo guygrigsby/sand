@@ -256,6 +256,20 @@ each step, so a second dispatch over the same files does nothing:
 - **A request that arrives while the requester still runs waits.** The helper cannot take the lock,
   so the step is left for the dispatch that the requester's own end starts.
 
+## Events: what the box tells the Mac, `sand box events`
+
+The box knows the moment a run ends; the Mac, which alone can push, used to find out when Guy ran
+a command. ADR 0003 has the design. Producers write one JSON file per fact under
+`<remote_dir>/events/`, through a rename: `end.sh` writes `run.ended` for every run. `sand box
+events`, run by the Mac over its own ssh, sends every file as a line, waits on inotify for the
+next, and deletes a file when the Mac answers `ack <id>`, so nothing is lost while the Mac sleeps.
+
+- **Facts, never commands.** `ParseEvent` is the protocol: four types, identifiers only, each on
+  its pattern, 1 KB at most. The box checks before sending and drops what fails, because nothing
+  would ever ack it; the Mac checks again, because the box is not trusted.
+- **Every agent can write there.** The box has one user, so a forged event is possible, and it is
+  why an event can only make the Mac look: the Mac re-reads the box and GitHub before it acts.
+
 ## The checks: GLM-5.3's audit, then an Opus peer review
 
 Every finished branch gets two read-only passes before its PR opens, one after the other: GLM-5.3

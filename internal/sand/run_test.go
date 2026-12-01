@@ -19,7 +19,7 @@ func testRun(t *testing.T, argv ...string) AgentRun {
 	return AgentRun{
 		Host: "box", Dir: co, Lock: filepath.Join(base, "locks", "r.lock"),
 		Command: argv, Prompt: "the prompt", Kind: "review", Session: "11111111-2222-4333-8444-555555555555",
-		Unit: "sand-r-" + runID(), RunDir: filepath.Join(base, "o", "r", "runs", "1"), Out: &lockedBuffer{},
+		Unit: "sand-r-" + runID(), RunDir: filepath.Join(base, "o", "r", "runs", runID()), Out: &lockedBuffer{},
 	}
 }
 
