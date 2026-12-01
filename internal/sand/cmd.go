@@ -753,6 +753,11 @@ func ensureRemoteSkill(cfg Config, out io.Writer) error {
 	if got.Changed() {
 		reportSkill(out, cfg.Host, got)
 	}
+	// The dispatcher's binary travels with the skill. Without it agents still run; what is lost
+	// is the help and audit steps between runs, so it warns rather than stops.
+	if err := installBoxBinary(cfg, out); err != nil {
+		warn(err.Error())
+	}
 	if len(got.Absent) == len(harnesses) {
 		// The file is there and nothing reads it. The agent still starts, since it may be
 		// reachable over a PATH this check knows nothing about, but it starts uninstructed.

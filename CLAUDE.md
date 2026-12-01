@@ -16,7 +16,7 @@ for a one-line change. This file is the index and the rules that hold whatever y
 | [docs/review.md](docs/review.md) | `sand comments pull` / `push`: the thread files, what belongs to the box, how "already posted" is decided, and the agent lock. |
 | [docs/ci.md](docs/ci.md) | `sand ci pull`, and why there is no `ci push`. |
 | [docs/config.md](docs/config.md) | the config keys, precedence, and how `config init` / `set` render the file. |
-| [docs/box-skill.md](docs/box-skill.md) | `internal/sand/skill.md`, the harness table, and how the skill reaches a box that runs no `sand`. |
+| [docs/box-skill.md](docs/box-skill.md) | `internal/sand/skill.md`, the harness table, and how the skill and the dispatcher's binary reach the box. |
 | [docs/development.md](docs/development.md) | `make check`, how the tests fake `gh` and the box, and how a release is cut. |
 | [docs/specs/language.md](docs/specs/language.md), [docs/specs/tickets.md](docs/specs/tickets.md), [docs/adr/](docs/adr/) | the words sand uses, and the ticket-to-draft-PR design: assignments, runs and named agents on the box. Proposed, not built yet. |
 
@@ -30,8 +30,9 @@ Keep it true when behaviour changes, but the reasons belong in `docs/`.
                       +------ sand sign, after the push ----+
 
 Every step is the only machine that can do its step. The box has no signing key, no `gh`, no API
-token, a read-only git credential and no `sand`: the skill its agent works from is written there
-over ssh by the Mac. The Mac never edits code and never merges. Signing
+token and a read-only git credential. It runs `sand` for one job only, `sand box dispatch`, which
+starts the next run when one ends and holds no credential. That binary and the skill its agent works
+from are both written there over ssh by the Mac, from the Mac's own version. The Mac never edits code and never merges. Signing
 re-creates commits, so the rewrite has to go back to the box in the same command that made it, or
 the box builds on a lineage that no longer exists. Details and the failure modes: `docs/ring.md`.
 
