@@ -121,12 +121,13 @@ func publishApproved(cfg Config, slug string, show func(title, msg string) error
 }
 
 // sweep is all watch does on its own: merged tickets cleaned, waiting uploads taken, then each
-// approved ticket that is ready published. It runs on connecting, after events and on a clock.
+// approved ticket that is ready published, and each whose PR conflicts with its base merged. It runs on connecting, after events and on a clock.
 func sweep(cfg Config, seen map[string]bool, n *notices, log io.Writer) {
 	sweepMerged(cfg, seen, n.show, log)
 	takeUploads(cfg, log)
 	for _, slug := range checkoutRepos(cfg) {
 		publishApproved(cfg, slug, n.show, log)
+		mergeConflicts(cfg, slug, n.show, log)
 	}
 }
 

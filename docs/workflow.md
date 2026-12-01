@@ -312,6 +312,10 @@ A ticket it had to leave is reported once per watch process.
    once `checkAudit` passes and GitHub has no open PR for its branch, it runs `sand up --ticket
    KEY --yes` in the repo's Mac checkout and writes `tickets/<key>/publish.md`: `opened` with the
    PR, or `failed` with the end of up's output.
+4. **It merges conflicts** (ADR 0005). For an approved ticket whose open PR GitHub calls
+   `CONFLICTING`, it starts a `merge` agent in the worktree, once per PR head (`merge-run.md`).
+   When that run finishes with `origin/<base>` in the branch, it runs `sand sign <branch> --yes
+   --push`, which signs and pushes and posts nothing. A merge that fails is reported once.
 
 - **The gate is at intake, and it is recorded on the Mac.** Every ticket `sand new` assigns, from
   the prompt or the dialog, gets a file under `~/.local/state/sand/approved/<owner>/<repo>/<KEY>`.

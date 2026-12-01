@@ -109,7 +109,10 @@ ticket cannot be done as written, write no PR description and say why. Once the 
 Mac removes your worktree and branch, if they hold nothing GitHub lacks, and writes `merged.md`:
 commit everything worth keeping before your turn ends, because a later commit keeps the
 worktree for the operator to sort out. `publish.md` beside the ticket is the Mac's answer to
-the run board's Up; never write it, nor `retry.md`, which is the operator's.
+the run board's Up; never write it, nor `retry.md`, which is the operator's. If your PR comes
+to conflict with its base, the Mac starts you, or another agent, in the worktree to merge the
+base in: resolve each conflict on its merits, run the tests, commit the merge, and never push.
+`merge-run.md` beside the ticket is the Mac's record of that run; never write it.
 
 A branch made by hand as `<prefix>/<n>-<title>` for a GitHub issue keeps its files in
 `~/.sand/<owner>/<repo>/issue-<n>/`. Before handing that work back, write a concise PR body to
