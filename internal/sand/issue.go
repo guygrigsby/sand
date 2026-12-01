@@ -2,6 +2,7 @@ package sand
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -47,10 +48,13 @@ func runIssueCreate(brief string) error {
 		if err := clearIssueDraft(cfg, draftDir); err != nil {
 			return err
 		}
-		fmt.Printf("starting the agent in %s:%s to draft the issue\n\n", cfg.Host, run.Dir)
-		if err := RunAgent(run); err != nil {
+		// The agent drafts on its own; publishing what it wrote is a second, deliberate step.
+		err = startAgent(run)
+		if !errors.Is(err, errStarted) {
 			return err
 		}
+		fmt.Printf("drafting the issue: %v\nonce %s:%s/issue.md is written, `sand issue create` opens it\n", err, cfg.Host, draftDir)
+		return nil
 	}
 	var lock *remoteLock
 	if !flagDryRun {

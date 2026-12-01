@@ -113,6 +113,7 @@ echo "Jira: body" > "$d/pr-description.md"
 	}
 	_ = cmd
 	printed := out()
+	waitForRuns(t, base)
 
 	wt := func(key string) string { return filepath.Join(home, "projects", "r-worktrees", key) }
 	got := strings.Split(strings.TrimSpace(read(t, cwds)), "\n")
@@ -136,7 +137,7 @@ echo "Jira: body" > "$d/pr-description.md"
 	if mustRun(t, box, "git", "branch", "--show-current") != "feature" {
 		t.Error("new moved the box's primary checkout")
 	}
-	for _, w := range []string{"nothing  PLAT-9: already assigned to djinn", "ok       simurgh PLAT-1", "ok       zahhak PLAT-2", "[simurgh PLAT-1]"} {
+	for _, w := range []string{"nothing  PLAT-9: already assigned to djinn", "started  simurgh PLAT-1", "started  zahhak PLAT-2"} {
 		if !strings.Contains(printed, w) {
 			t.Errorf("output missing %q:\n%s", w, printed)
 		}

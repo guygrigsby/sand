@@ -70,6 +70,7 @@ func TestPullRunsAgentInTheBranchWorktree(t *testing.T) {
 			if err := c.Execute(); err != nil {
 				t.Fatal(err)
 			}
+			waitForRuns(t, base)
 			if got := strings.TrimSpace(read(t, cwd)); got != worktree {
 				t.Fatalf("agent ran in %q, want %q", got, worktree)
 			}

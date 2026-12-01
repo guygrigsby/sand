@@ -25,8 +25,8 @@ branch without one.
   signed commits stay put and posted replies are recognised. The exit status is a failure if any
   branch failed, so a shortcut does not read as a clean run.
 - **Agents run at once; the rest runs in turn.** Pulls and `pr create` ready every branch first, then
-  start all their agents together, each in its own checkout under its own lock, printing through
-  one terminal with every line prefixed by its branch. Signing stays one branch at a time: every
+  start all their agents together, each in its own checkout under its own lock, and return with
+  one line per branch naming its unit. Signing stays one branch at a time: every
   run writes refs in one Mac repo and goes through one gpg agent and one pinentry, so in parallel
   they would fight over both. Replies go out one at a time for GitHub's rate limits (`betweenPosts`).
 - **A ticket's draft PR opens without asking.** The operator confirmed the ticket at intake, its

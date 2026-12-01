@@ -118,11 +118,11 @@ asking at all, since you confirmed the ticket at intake and it opens as a draft.
 
     sand status                   # where the work is, on all three machines, and what to run next
     sand issue create             # open the issue an existing box agent drafted
-    sand issue create "brief"     # or have sand start an agent to draft it first
+    sand issue create "brief"     # or start an agent to draft it; then sand issue create opens it
     sand pr create                # an agent per branch without a PR drafts one; opens nothing
     sand pr review                # turn the box agent's findings into a pending review
     sand pull                     # threads and failing checks for every PR, one agent per PR on both
-    sand comments pull            # threads to the box, agent starts as a unit, its log streams back
+    sand comments pull            # threads to the box, agent starts as a unit; returns at once
     sand comments pull --no-agent # just write the files
     sand ci pull                  # the PR's failing checks and their logs, same trip
     sand up                       # sign, push, open PRs that have drafts, verify, post replies

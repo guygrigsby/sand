@@ -143,12 +143,13 @@ echo "working in $(basename "$(pwd)")"
 	if err := runPull(nil); err != nil {
 		t.Fatalf("pull: %v\n%s", err, out())
 	}
+	waitForRuns(t, base)
 	got := strings.Split(strings.TrimSpace(read(t, cwds)), "\n")
 	if len(got) != 2 || !(slices.Contains(got, topic) && slices.Contains(got, other)) {
 		t.Errorf("agents ran in %v, want %s and %s", got, topic, other)
 	}
 	printed := out()
-	for _, want := range []string{"[#42 topic] working in", "[#43 other] working in", "2 agent(s) running"} {
+	for _, want := range []string{"started  #42 topic", "started  #43 other"} {
 		if !strings.Contains(printed, want) {
 			t.Errorf("output missing %q:\n%s", want, printed)
 		}
@@ -219,6 +220,7 @@ echo "Body." > "$d/pr-description.md"
 	if err := runPRCreate(cmd); err != nil {
 		t.Fatalf("pr create: %v\n%s", err, out())
 	}
+	waitForRuns(t, base)
 	if got, _ := os.ReadFile(filepath.Join(drafts, "feature", "pr-title.txt")); string(got) != "Title for feature\n" {
 		t.Errorf("feature draft title %q\n%s", got, out())
 	}
@@ -229,7 +231,7 @@ echo "Body." > "$d/pr-description.md"
 		t.Errorf("pr create opened a PR:\n%s", read(t, ghLog))
 	}
 	printed := out()
-	for _, want := range []string{"ok       feature (no PR)", "nothing  other (no PR): a draft is already at", "read it, then `sand up` opens the PR"} {
+	for _, want := range []string{"started  feature (no PR)", "nothing  other (no PR): a draft is already at"} {
 		if !strings.Contains(printed, want) {
 			t.Errorf("output missing %q:\n%s", want, printed)
 		}

@@ -132,9 +132,7 @@ func TestARunEndingStartsADispatch(t *testing.T) {
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" > "+marker+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := RunAgent(r); err != nil {
-		t.Fatal(err)
-	}
+	runToEnd(t, r)
 	waitFor(t, marker)
 	if got := read(t, marker); !strings.Contains(got, "box dispatch --remote-dir "+filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(r.RunDir))))) {
 		t.Errorf("dispatch started with %q", got)

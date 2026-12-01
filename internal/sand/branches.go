@@ -6,11 +6,9 @@ package sand
 
 import (
 	"bufio"
-	"bytes"
 	"cmp"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"slices"
@@ -152,8 +150,8 @@ func (o *outcomes) add(label string, err error) {
 	switch {
 	case err == nil:
 		o.lines = append(o.lines, "  ok       "+label)
-	case errors.Is(err, errStillRunning):
-		o.lines = append(o.lines, "  running  "+label+": "+strings.TrimPrefix(err.Error(), errStillRunning.Error()+": "))
+	case errors.Is(err, errStarted):
+		o.lines = append(o.lines, "  started  "+label+" "+strings.TrimPrefix(err.Error(), errStarted.Error()+" "))
 	case errors.Is(err, errNothingToDo):
 		o.lines = append(o.lines, "  nothing  "+label+": "+strings.TrimPrefix(err.Error(), errNothingToDo.Error()+": "))
 	default:
@@ -246,9 +244,8 @@ func eachBoxPR(fn func(args []string) error) error {
 
 // agentJob is an agent a command has readied and not started, and what reads its work back.
 type agentJob struct {
-	label  string
-	run    AgentRun
-	report func() error
+	label string
+	run   AgentRun
 }
 
 // prepare readies one target's files on the box and returns the agent to start for it, nil when
@@ -270,8 +267,12 @@ func runAgentCommand(args []string, prep prepare) error {
 		if err := ensureRemoteSkill(cfg, os.Stdout); err != nil {
 			return err
 		}
-		fmt.Printf("\nstarting the agent in %s:%s\n\n", cfg.Host, job.run.Dir)
-		return errors.Join(RunAgent(job.run), job.report())
+		err = startAgent(job.run)
+		if !errors.Is(err, errStarted) {
+			return err
+		}
+		fmt.Println(err)
+		return nil
 	}
 	cfg, err := Resolve(flagHost, flagRemoteDir)
 	if err != nil {
@@ -325,62 +326,15 @@ func startAgents(cfg Config, o *outcomes, jobs []*agentJob) error {
 	return o.err()
 }
 
-// runAgents starts every job at once, waits for all of them, then has each report back in
-// turn so the reports do not interleave.
+// runAgents starts every job at once and returns without waiting for any: each one's outcome is
+// errStarted, or why it could not start.
 func runAgents(cfg Config, jobs []*agentJob) []error {
 	errs := make([]error, len(jobs))
-	var mu sync.Mutex
 	var wg sync.WaitGroup
-	fmt.Println()
 	for i, job := range jobs {
-		fmt.Printf("starting the agent for %s in %s:%s\n", job.label, cfg.Host, job.run.Dir)
-		w := &prefixWriter{mu: &mu, w: os.Stdout, prefix: "[" + job.label + "] "}
-		job.run.Out = w
-		wg.Go(func() {
-			errs[i] = RunAgent(job.run)
-			w.flush()
-		})
+		job.run.Out = os.Stdout
+		wg.Go(func() { errs[i] = startAgent(job.run) })
 	}
-	fmt.Printf("%d agent(s) running; Ctrl-C stops watching, and they keep going on the box\n\n", len(jobs))
 	wg.Wait()
-	for i, job := range jobs {
-		fmt.Printf("\n== %s\n", job.label)
-		if !errors.Is(errs[i], errStillRunning) { // its work is not done, so there is nothing to read back
-			errs[i] = errors.Join(errs[i], job.report())
-		}
-	}
 	return errs
-}
-
-// prefixWriter writes whole lines, each with its prefix, under a lock several writers share, so
-// concurrent agents never break into each other's lines. RunAgent writes to it from two
-// goroutines (the stream and ssh's stderr), which the same lock covers.
-type prefixWriter struct {
-	mu     *sync.Mutex
-	w      io.Writer
-	prefix string
-	buf    []byte
-}
-
-func (p *prefixWriter) Write(b []byte) (int, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.buf = append(p.buf, b...)
-	for {
-		i := bytes.IndexByte(p.buf, '\n')
-		if i < 0 {
-			return len(b), nil
-		}
-		fmt.Fprintf(p.w, "%s%s", p.prefix, p.buf[:i+1])
-		p.buf = p.buf[i+1:]
-	}
-}
-
-func (p *prefixWriter) flush() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if len(p.buf) > 0 {
-		fmt.Fprintf(p.w, "%s%s\n", p.prefix, p.buf)
-		p.buf = nil
-	}
 }

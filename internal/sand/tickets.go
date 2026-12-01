@@ -438,13 +438,7 @@ func assign(cfg Config, repo Target, repoDir string, t Ticket, a rosterAgent, ti
 		return nil, err
 	}
 	run.Ticket = t.Key
-	return &agentJob{run: run, report: func() error {
-		if _, err := loadPRDraft(cfg, Target{Owner: repo.Owner, Repo: repo.Repo, Ticket: t.Key}, true); err != nil {
-			return fmt.Errorf("%s finished without a PR description in %s:%s: %w", agent, cfg.Host, dir, err)
-		}
-		fmt.Printf("%s has a PR description in %s:%s; `sand up` opens the draft PR\n", agent, cfg.Host, dir)
-		return nil
-	}}, nil
+	return &agentJob{run: run}, nil
 }
 
 func workPrompt(t Ticket, agent, branch, dir string) string {

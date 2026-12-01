@@ -108,11 +108,9 @@ func waitGone(t *testing.T, p string) {
 // A run ending is an event the Mac hears about, written by the run's own end.
 func TestARunEndingWritesARunEndedEvent(t *testing.T) {
 	r := testRun(t, "sh", "-c", "true")
-	if err := RunAgent(r); err != nil {
-		t.Fatal(err)
-	}
+	runToEnd(t, r)
 	base := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(r.RunDir))))
-	// end.sh writes the event just after end.md, which is what RunAgent returns on.
+	// end.sh writes the event just after end.md, which is what runToEnd returns on.
 	var files []string
 	for range 100 {
 		if files, _ = filepath.Glob(filepath.Join(base, "events", "*.json")); len(files) > 0 {

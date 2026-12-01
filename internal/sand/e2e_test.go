@@ -13,6 +13,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 )
 
 const fakeGH = `#!/bin/sh
@@ -227,6 +228,18 @@ func harness(t *testing.T) (remoteBase, ghLog string) {
 
 	ghLog = filepath.Join(dir, "gh.log")
 	remoteBase = filepath.Join(dir, "box")
+	// Commands return once their agents start, so a test can end with one still going; it must
+	// be done before the temp dir goes. Registered after TempDir, so it runs first.
+	t.Cleanup(func() {
+		for range 200 {
+			runs, _ := filepath.Glob(filepath.Join(remoteBase, "*", "*", "runs", "*", "run.md"))
+			ended, _ := filepath.Glob(filepath.Join(remoteBase, "*", "*", "runs", "*", "end.md"))
+			if len(ended) >= len(runs) {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	})
 
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("SAND_SSH", sshPath)
@@ -325,9 +338,21 @@ EOF
 	t.Cleanup(func() { flagAgent = "" })
 	out := captureStdout(t)
 
+	// The brief starts the drafting agent and returns; opening the draft is a second command.
 	brief := "Create issues from an agent-drafted title and body."
 	if err := runIssueCreate(brief); err != nil {
 		t.Fatalf("issue create: %v\n%s\ngh:\n%s", err, out(), read(t, ghLog))
+	}
+	if strings.Contains(read(t, ghLog), "issue\ncreate") {
+		t.Fatal("opened an issue before its draft was read back")
+	}
+	if printed := out(); !strings.Contains(printed, "`sand issue create` opens it") {
+		t.Errorf("did not say how to open the draft:\n%s", printed)
+	}
+	waitForRuns(t, remoteBase)
+	out = captureStdout(t)
+	if err := runIssueCreate(""); err != nil {
+		t.Fatalf("issue create, opening the draft: %v\ngh:\n%s", err, read(t, ghLog))
 	}
 
 	log := read(t, ghLog)
@@ -429,7 +454,11 @@ func TestIssueCreateRejectsAStaleDraftTheAgentDidNotWrite(t *testing.T) {
 	flagAgent = agent
 	t.Cleanup(func() { flagAgent = "" })
 
-	err := runIssueCreate("A brief the agent ignores")
+	if err := runIssueCreate("A brief the agent ignores"); err != nil {
+		t.Fatal(err)
+	}
+	waitForRuns(t, remoteBase)
+	err := runIssueCreate("")
 	if err == nil || !strings.Contains(err.Error(), "issue.md") {
 		t.Fatalf("want missing fresh draft error, got %v", err)
 	}
@@ -597,7 +626,7 @@ echo '{"type":"result","subtype":"success","result":"Answered 1 thread."}'
 
 // pull is not done when the files land: an agent on the box has to be started on them, or
 // the loop needs a human to ssh in and type the prompt, which is the step that gets skipped.
-func TestPullStartsTheAgentAndReportsBack(t *testing.T) {
+func TestPullStartsTheAgentAndReturns(t *testing.T) {
 	remoteBase, _ := harness(t)
 	prDir := filepath.Join(remoteBase, "o", "r", "pr-42")
 	home := os.Getenv("HOME")
@@ -627,6 +656,7 @@ func TestPullStartsTheAgentAndReportsBack(t *testing.T) {
 	if err := runPull(pr42); err != nil {
 		t.Fatalf("pull: %v", err)
 	}
+	waitForRuns(t, remoteBase)
 
 	ran := read(t, agentLog)
 	cwd, prompt, _ := strings.Cut(strings.TrimSpace(ran), "\n")
@@ -642,18 +672,15 @@ func TestPullStartsTheAgentAndReportsBack(t *testing.T) {
 	printed := out()
 	for _, want := range []string{
 		filepath.Join(home, ".agents", "skills", "sand.md"), // installed over ssh, first run
-		"the skill was here before the agent",               // and before the agent, not after
-		"· Read internal/foo.go",                            // stream-json turned into progress
-		"fixing the leak",
-		"plain line from some other agent", // anything else passes through
-		"Answered 1 thread.",
-		"answered c-2043881.md", // read back off the box afterwards
-		"deadbee",
-		"next: sand up 42",
+		"started", "as sand-r-", // and left running: the command does not wait for it
 	} {
 		if !strings.Contains(printed, want) {
 			t.Errorf("output missing %q:\n%s", want, printed)
 		}
+	}
+	logs, _ := filepath.Glob(filepath.Join(remoteBase, "o", "r", "runs", "*", "log"))
+	if len(logs) != 1 || !strings.Contains(read(t, logs[0]), "the skill was here before the agent") {
+		t.Errorf("the skill was not installed before the agent started: %v", logs)
 	}
 }
 
@@ -795,6 +822,7 @@ func TestPullReportsAndWorksAReviewWithNoThreads(t *testing.T) {
 	if err := runPull(pr42); err != nil {
 		t.Fatalf("pull: %v", err)
 	}
+	waitForRuns(t, remoteBase)
 
 	printed := out()
 	for _, want := range []string{"0 thread(s)", "1 review summary in index.md (1 new)"} {
@@ -1260,6 +1288,7 @@ func TestPullWritesThreadsAndChecksAndStartsOneAgent(t *testing.T) {
 	if err := runPullAll(pr42); err != nil {
 		t.Fatalf("pull: %v", err)
 	}
+	waitForRuns(t, remoteBase)
 	prDir := filepath.Join(remoteBase, "o", "r", "pr-42")
 	if _, err := os.Stat(filepath.Join(prDir, "c-2043881.md")); err != nil {
 		t.Errorf("no thread files: %v", err)

@@ -6,10 +6,8 @@ package sand
 // and streams its log back here while it runs.
 
 import (
-	"bufio"
 	"cmp"
 	_ "embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -83,40 +81,32 @@ const (
 // command fails. Named so the switch below can say what it means instead of printing 69.
 const exitFlockExec = 69
 
-// Exit codes run.sh adds once the run is a unit: no user manager to start one in, and the three
-// ways a run ends without the harness's own status.
-const (
-	exitNoSystemd = 115
-	exitStopped   = 120
-	exitLost      = 121
-	exitKilled    = 122
-	exitWatching  = 123 // the watching stopped and the unit is still going
-)
+// exitNoSystemd is run.sh's: no systemd user manager to start the unit in.
+const exitNoSystemd = 115
 
-// errStillRunning is a run whose watching ended before the run did: not a failure.
-var errStillRunning = errors.New("still running")
+// errStarted is an agent this command started and left running: not a failure, and not done.
+var errStarted = errors.New("started")
 
 // runScript is run.sh, sent on stdin with every call so the box has nothing installed.
 //
 //go:embed run.sh
 var runScript string
 
-// RunAgent starts the agent on the box as a systemd --user unit, then streams its log until the
-// unit ends. The unit is what makes the run outlive this process: Ctrl-C here, a closed Rex
-// session or a dropped ssh stops the watching, not the agent.
+// startAgent starts the agent on the box as a systemd --user unit and returns: no Mac command
+// waits for an agent. The run board and sand watch follow it, and its end dispatches the next
+// step on the box. The error it returns on success is errStarted, naming the unit and the log.
 //
 // Under flock, because two agents in one checkout is corruption, not a race to lose: they edit
 // the same working tree, commit over each other and answer the same thread file twice. And it
 // is easy to cause. `pull` is one command per PR, two PRs share a repo, and the operator who
 // thinks a run has stalled re-runs it, which is exactly what every message in this tool tells
 // them to do. The unit holds the lock for its whole life, so a run nobody watches still holds it.
-func RunAgent(r AgentRun) error {
+func startAgent(r AgentRun) error {
 	if err := startRun(r); err != nil {
 		return err
 	}
-	fmt.Fprintf(r.Out, "running on %s as %s; Ctrl-C stops watching, not the agent "+
-		"(log: %s/log; to stop it: ssh %s systemctl --user stop %s)\n", r.Host, r.Unit, r.RunDir, r.Host, r.Unit)
-	return followRun(r)
+	return fmt.Errorf("%w as %s on %s (log: %s/log; to stop it: ssh %s systemctl --user stop %s)",
+		errStarted, r.Unit, r.Host, r.RunDir, r.Host, r.Unit)
 }
 
 // startRun records the run and starts its unit, returning once systemd has it.
@@ -145,21 +135,6 @@ func startRun(r AgentRun) error {
 		return runError(r, err)
 	}
 	return nil
-}
-
-// followRun streams a started run's log until its unit ends.
-func followRun(r AgentRun) error {
-	follow := boxShell(r.Host, "sh -s -- follow "+shellQuote(r.Unit)+" "+remoteQuote(r.RunDir))
-	follow.Stdin, follow.Stderr = strings.NewReader(runScript), r.Out
-	stdout, err := follow.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	if err := follow.Start(); err != nil {
-		return fmt.Errorf("ssh %s: %w", r.Host, err)
-	}
-	streamAgent(stdout, r.Out)
-	return runError(r, follow.Wait())
 }
 
 // runRecord is run.md's front matter: what was started, so a later reader can resume it.
@@ -221,16 +196,6 @@ func runError(r AgentRun, err error) error {
 		// The pre-flight found it, so this is the binary itself: no execute bit, a bad
 		// interpreter line, the wrong architecture. flock's own message is in the log.
 		return fmt.Errorf("%s is on %s but could not be started (see %s/log)", r.Command[0], r.Host, r.RunDir)
-	case exitStopped:
-		return fmt.Errorf("the agent was stopped (unit %s); its log is %s:%s/log", r.Unit, r.Host, r.RunDir)
-	case exitLost:
-		return fmt.Errorf("the agent's unit %s is gone with no end recorded, a reboot or a crash; "+
-			"its log is %s:%s/log", r.Unit, r.Host, r.RunDir)
-	case exitWatching:
-		return fmt.Errorf("%w: stopped watching, and the agent keeps running as %s (log: %s:%s/log)",
-			errStillRunning, r.Unit, r.Host, r.RunDir)
-	case exitKilled:
-		return fmt.Errorf("the agent was killed by a signal (%s:%s/end.md says which)", r.Host, r.RunDir)
 	case 255:
 		return fmt.Errorf("lost the ssh connection to %s; the agent keeps running as %s, log at %s/log: %w",
 			r.Host, r.Unit, r.RunDir, err)
@@ -254,77 +219,6 @@ func exitCode(err error) int {
 // one is over-locking, which costs a wait, where under-locking costs a corrupted tree.
 func agentLock(remoteDir, repo string) string {
 	return path.Join(remoteDir, "locks", segment(repo)+".lock")
-}
-
-// streamAgent turns Claude Code's stream-json into readable progress, and passes anything
-// else through untouched so a different agent command still reports.
-func streamAgent(in io.Reader, out io.Writer) {
-	s := bufio.NewScanner(in)
-	s.Buffer(make([]byte, 0, 64*1024), 8*1024*1024) // tool results get big
-	for s.Scan() {
-		line := strings.TrimSpace(s.Text())
-		if line == "" {
-			continue
-		}
-		var ev agentEvent
-		if !strings.HasPrefix(line, "{") || json.Unmarshal([]byte(line), &ev) != nil {
-			fmt.Fprintln(out, line)
-			continue
-		}
-		ev.print(out)
-	}
-	if err := s.Err(); err != nil {
-		fmt.Fprintf(out, "  (lost the agent's output: %v)\n", err)
-	}
-}
-
-// agentEvent is the part of a stream-json event worth showing. Unknown types print
-// nothing: the stream carries init, usage and tool-result noise nobody is waiting on.
-type agentEvent struct {
-	Type    string `json:"type"`
-	Result  string `json:"result"`
-	Message struct {
-		Content []struct {
-			Type  string          `json:"type"`
-			Text  string          `json:"text"`
-			Name  string          `json:"name"`
-			Input json.RawMessage `json:"input"`
-		} `json:"content"`
-	} `json:"message"`
-}
-
-func (e agentEvent) print(out io.Writer) {
-	switch e.Type {
-	case "assistant":
-		for _, c := range e.Message.Content {
-			switch c.Type {
-			case "text":
-				if t := strings.TrimSpace(c.Text); t != "" {
-					fmt.Fprintf(out, "  %s\n", t)
-				}
-			case "tool_use":
-				fmt.Fprintf(out, "  · %s %s\n", c.Name, toolHint(c.Input))
-			}
-		}
-	case "result":
-		if t := strings.TrimSpace(e.Result); t != "" {
-			fmt.Fprintf(out, "\n%s\n", t)
-		}
-	}
-}
-
-// toolHint is the one field of a tool call that says which thing it touched.
-func toolHint(input json.RawMessage) string {
-	var m map[string]any
-	if json.Unmarshal(input, &m) != nil {
-		return ""
-	}
-	for _, k := range []string{"file_path", "command", "path", "pattern", "prompt"} {
-		if v, ok := m[k].(string); ok && v != "" {
-			return firstLine(v, 100)
-		}
-	}
-	return ""
 }
 
 func firstLine(s string, max int) string {

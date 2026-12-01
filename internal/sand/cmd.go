@@ -273,18 +273,7 @@ func draftPR(cfg Config, b boxBranch) (*agentJob, error) {
 	if err := clearPRDraft(cfg, target); err != nil {
 		return nil, err
 	}
-	return &agentJob{run: run, report: func() error {
-		draft, err := loadPRDraft(cfg, target, true)
-		if errors.Is(err, errNothingToDo) {
-			return fmt.Errorf("the agent exited without writing %s:%s/pr-description.md; what it printed above says why",
-				cfg.Host, draftDir)
-		}
-		if err != nil {
-			return err
-		}
-		fmt.Printf("drafted %q at %s:%s\nread it, then `sand up` opens the PR\n", draft.Title, cfg.Host, draftDir)
-		return nil
-	}}, nil
+	return &agentJob{run: run}, nil
 }
 
 func upCmd() *cobra.Command {
@@ -1090,12 +1079,7 @@ func ciTarget(cfg Config, target Target) (*agentJob, error) {
 	}
 	// Either way: an agent that died halfway may still have fixed most of them, and which
 	// ones is the difference between re-running and reading the files by hand.
-	return &agentJob{run: run, report: func() error {
-		if err := reportCIProgress(cfg, ciPath); err != nil {
-			warn(fmt.Sprintf("could not read the checks back: %v", err))
-		}
-		return nil
-	}}, nil
+	return &agentJob{run: run}, nil
 }
 
 // hintAll is the difference between "the PR is green" and "gh answered with nothing", which
@@ -1185,40 +1169,6 @@ func loadCIFiles(dir string) ([]CIFailure, error) {
 		out = append(out, f)
 	}
 	return out, nil
-}
-
-// reportCIProgress says which checks came back with a fix recorded and which were left.
-func reportCIProgress(cfg Config, ciPath string) error {
-	dir, err := fetchDir(cfg.Host, ciPath)
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(dir)
-	files, err := loadCIFiles(dir)
-	if err != nil {
-		return err
-	}
-
-	var fixed, left int
-	fmt.Println()
-	for _, f := range files {
-		if f.Meta.Bucket != bucketFail {
-			continue
-		}
-		switch {
-		case f.Fixed():
-			fixed++
-			fmt.Printf("  worked %-28s %s\n", f.Meta.Check, f.Meta.Commit)
-		default:
-			left++
-			fmt.Printf("  left   %-28s\n", f.Meta.Check)
-		}
-	}
-	fmt.Printf("%d worked on, %d left\n", fixed, left)
-	if fixed > 0 {
-		fmt.Println("next: sand up (signs and pushes the fixes; CI re-runs on the new head)")
-	}
-	return nil
 }
 
 func configCmd() *cobra.Command {
@@ -1441,8 +1391,6 @@ func pullAllTarget(cfg Config, target Target) (*agentJob, error) {
 	job.run.Kind = "pull"
 	job.run.Prompt += "\n\nThe same PR also has failing CI checks, in this same checkout. Once the " +
 		"review threads are done, work those too:\n\n" + checks.run.Prompt
-	reportThreads, reportChecks := threads.report, checks.report
-	job.report = func() error { return errors.Join(reportThreads(), reportChecks()) }
 	return job, nil
 }
 
@@ -1605,49 +1553,7 @@ func pullTarget(cfg Config, target Target) (*agentJob, error) {
 	}
 	// Report whatever the agent's outcome: it may have answered most of the threads before it
 	// died, and knowing which is the difference between re-running and reading them by hand.
-	return &agentJob{run: run, report: func() error {
-		if err := reportProgress(cfg, target, remotePath); err != nil {
-			warn(fmt.Sprintf("could not read the threads back: %v", err))
-		}
-		return nil
-	}}, nil
-}
-
-// reportProgress says which threads came back answered, and what to run next. This is the
-// half of "hold the tunnel open" that matters after the agent has stopped talking.
-func reportProgress(cfg Config, target Target, remotePath string) error {
-	dir, err := fetchDir(cfg.Host, remotePath)
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(dir)
-	files, _, err := loadThreadFiles(dir)
-	if err != nil {
-		return err
-	}
-
-	var answered, left int
-	fmt.Println()
-	for _, tf := range files {
-		t := tf.thread
-		switch {
-		case t.Sent():
-			continue
-		case t.Reply != "":
-			answered++
-			fmt.Printf("  answered %-14s %-28s %s\n", t.Filename(), t.Location(), t.Meta.Commit)
-		default:
-			left++
-			fmt.Printf("  left     %-14s %s\n", t.Filename(), t.Location())
-		}
-	}
-	fmt.Printf("%d answered, %d left\n", answered, left)
-	if answered > 0 {
-		branch := cmp.Or(target.Branch, "<branch>")
-		fmt.Printf("next: sand up %d (signs %s, pushes it, then posts the replies)\n",
-			target.Number, branch)
-	}
-	return nil
+	return &agentJob{run: run}, nil
 }
 
 func runPush(args []string) error {
