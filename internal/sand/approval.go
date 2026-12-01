@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -194,4 +195,28 @@ var runIntake = func(log io.Writer) error {
 func ticketsOwnBranch(cfg Config, key, branch string) bool {
 	k, ok := ticketFromBranch(cfg.BranchPrefix, branch)
 	return ok && k == key && validBranch(branch)
+}
+
+// recordOpened notes on the Mac which PR it saw open for a ticket, so a withdrawal, which is box
+// text, can close that PR and no other.
+func recordOpened(repo, key string, pr int) error {
+	p, err := statePath("opened", repo, key)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(p, []byte(strconv.Itoa(pr)+"\n"), 0o600)
+}
+
+// openedPR is the PR this Mac recorded opening for a ticket, or 0.
+func openedPR(repo, key string) int {
+	p, err := statePath("opened", repo, key)
+	if err != nil {
+		return 0
+	}
+	b, _ := os.ReadFile(p)
+	n, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	return n
 }

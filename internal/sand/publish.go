@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -215,10 +216,15 @@ func runSand(dir string, args ...string) (string, error) {
 	return string(out), nil
 }
 
-// closeWithdrawn answers a withdrawal on the run board: once the box shows withdrawn.md, every open
-// PR on the ticket's branch is closed, with a comment saying why, and publish.md records it. Only
-// a branch that is the ticket's own, by its name, so a forged event cannot close another PR.
+// closeWithdrawn answers a withdrawal on the run board: once the box shows withdrawn.md, the PR
+// this Mac recorded opening for the ticket is closed, with a comment saying why, and publish.md
+// records it. withdrawn.md and the event are box text, so they close nothing else: no PR in a
+// repo the Mac does not check out, no PR it did not open, no branch that is not the ticket's.
 func closeWithdrawn(cfg Config, e Event, show func(title, msg string) error) error {
+	mine := openedPR(e.Repo, e.Ticket)
+	if mine == 0 || !slices.Contains(checkoutRepos(cfg), e.Repo) {
+		return nil
+	}
 	td := path.Join(cfg.RemoteDir, e.Repo, "tickets", e.Ticket)
 	out, err := readBox(cfg, "td="+remoteQuote(td)+`; [ -e "$td/withdrawn.md" ] && sed -n '2,/^---$/s/^branch: //p' "$td/ticket.md"; true`)
 	if err != nil {
@@ -237,7 +243,7 @@ func closeWithdrawn(cfg Config, e Event, show func(title, msg string) error) err
 		return fmt.Errorf("asking GitHub for %s's PR: %w", branch, err)
 	}
 	for _, pr := range open {
-		if pr.HeadRefName != branch {
+		if pr.HeadRefName != branch || pr.Number != mine {
 			continue
 		}
 		if _, err := gh("pr", "close", strconv.Itoa(pr.Number), "-R", e.Repo, "--comment", "Withdrawn on the run board."); err != nil {

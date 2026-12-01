@@ -300,9 +300,11 @@ restarts when it dies, logging to `~/Library/Logs/sand-watch.log`. Per event:
 - `inbox.waiting`: nothing of its own. It starts a sweep, and the sweep takes the upload.
 - `publish.requested`, the run board's Up: see below.
 - `ticket.withdrawn`, written by the run board after `withdrawn.md`: once the box shows the
-  withdrawal, every open PR on the ticket's own branch is closed with "Withdrawn on the run
-  board." and `publish.md` says `outcome: closed`. Only a branch named for that ticket, so a
-  forged event cannot close another PR.
+  withdrawal, the PR this Mac recorded opening for the ticket (`~/.local/state/sand/opened/`,
+  written when `up` sees it open) is closed with "Withdrawn on the run board.", and `publish.md`
+  says `outcome: closed`. Nothing else: a GLM-5.3 review found the first version closed any open
+  PR on a branch named for the key, in any repo gh could reach, on `withdrawn.md` that any agent
+  can write. A PR the Mac never recorded, as APT-549's #3445, is closed by hand.
 
 It also sweeps for merged tickets (above, under tickets) in the repos the `checkouts` config
 names, never every repo the box has a tickets directory for, since any agent can make one and

@@ -167,7 +167,12 @@ func TestBoxTextCapTakesConcurrentWriters(t *testing.T) {
 func TestAWithdrawalClosesTheTicketsPR(t *testing.T) {
 	base, ghLog := harness(t)
 	t.Setenv("SAND_BRANCH_PREFIX", "guy")
+	t.Setenv("SAND_CHECKOUTS", "o/r=/mac/r")
 	cfg, _ := Resolve(flagHost, flagRemoteDir)
+	// Only a PR this Mac recorded opening for the ticket is closed: withdrawn.md is box text.
+	if err := recordOpened("o/r", "APT-549", 3445); err != nil {
+		t.Fatal(err)
+	}
 	tdir := filepath.Join(base, "o", "r", "tickets", "APT-549")
 	os.MkdirAll(tdir, 0o755)
 	os.WriteFile(filepath.Join(tdir, "ticket.md"), []byte("---\nkey: APT-549\nbranch: guy/APT-549-fix\n---\n"), 0o644)
@@ -189,5 +194,31 @@ func TestAWithdrawalClosesTheTicketsPR(t *testing.T) {
 	}
 	if got := read(t, filepath.Join(tdir, "publish.md")); !strings.Contains(got, "outcome: closed") || !strings.Contains(got, "pull/3445") {
 		t.Errorf("publish.md: %q", got)
+	}
+}
+
+// A withdrawal is box text, so it closes nothing the Mac did not open: not a PR in a repo the Mac
+// does not check out, not one it never recorded opening.
+func TestAWithdrawalClosesOnlyWhatTheMacOpened(t *testing.T) {
+	base, ghLog := harness(t)
+	t.Setenv("SAND_BRANCH_PREFIX", "guy")
+	t.Setenv("SAND_CHECKOUTS", "o/r=/mac/r")
+	cfg, _ := Resolve(flagHost, flagRemoteDir)
+	for _, repo := range []string{"o/r", "x/y"} {
+		td := filepath.Join(base, repo, "tickets", "APT-1")
+		os.MkdirAll(td, 0o755)
+		os.WriteFile(filepath.Join(td, "ticket.md"), []byte("---\nkey: APT-1\nbranch: guy/APT-1-fix\n---\n"), 0o644)
+		os.WriteFile(filepath.Join(td, "withdrawn.md"), []byte("---\nreason: x\n---\n"), 0o644)
+	}
+	recordOpened("x/y", "APT-1", 7) // recorded, but x/y is not checked out here
+	t.Setenv("GH_PR_LIST", writeTemp(t, `[{"number":7,"url":"https://github.com/x/y/pull/7","headRefName":"guy/APT-1-fix"}]`))
+	show := func(string, string) error { return nil }
+	for _, repo := range []string{"o/r", "x/y"} {
+		if err := handleEvent(cfg, Event{Type: "ticket.withdrawn", Repo: repo, Ticket: "APT-1"}, show, &publishAsks{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if b, _ := os.ReadFile(ghLog); strings.Contains(string(b), "close") {
+		t.Errorf("closed a PR the Mac did not open here:\n%s", b)
 	}
 }

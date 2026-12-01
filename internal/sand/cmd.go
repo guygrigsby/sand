@@ -1943,6 +1943,9 @@ func recordPublication(cfg Config, target Target, branch string) {
 			return
 		}
 	}
+	if err := recordOpened(target.Slug(), key, target.Number); err != nil {
+		warn(fmt.Sprintf("%s's PR is open, but this Mac could not record it, so a withdrawal will not close it: %v", key, err))
+	}
 	head, err := gitCmd{out: io.Discard}.capture("rev-parse", flagRemote+"/"+branch)
 	if err != nil {
 		warn(fmt.Sprintf("%s's PR is open, but its published.md was not written: %v", key, err))
