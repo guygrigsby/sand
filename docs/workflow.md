@@ -266,6 +266,20 @@ to say so. `sand box
 events`, run by the Mac over its own ssh, sends every file as a line, waits on inotify for the
 next, and deletes a file when the Mac answers `ack <id>`, so nothing is lost while the Mac sleeps.
 
+`sand watch` is the Mac's end: one ssh, re-opened with backoff from a second up to five minutes
+when it drops, with keepalives so a dead link is noticed. It installs the box's sand first, so both
+ends speak one version. `sand watch install` makes it a launchd agent that starts at login and
+restarts when it dies, logging to `~/Library/Logs/sand-watch.log`. For now it only notifies:
+
+- `question.asked`: the ticket and the agent, so the operator opens the run board.
+- `run.ended`: re-read from the run's `end.md` and `run.md`, and shown only when the run did not
+  finish. Five runs a ticket would make every success noise.
+- `inbox.waiting` and `publish.requested`: the command that takes them, until watch takes them
+  itself.
+
+An event is acked after it is handled, and not when handling fails, so an ssh blip while
+re-reading a run means it comes again on the next connection rather than never.
+
 - **Facts, never commands.** `ParseEvent` is the protocol: four types, identifiers only, each on
   its pattern, 1 KB at most. The box checks before sending and drops what fails, because nothing
   would ever ack it; the Mac checks again, because the box is not trusted.

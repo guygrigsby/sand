@@ -59,7 +59,8 @@ The script picks the binary for the machine it is on, puts it in `~/.local/bin`,
 prove the download is not a truncated file. `BIN_DIR` moves where it lands and
 `SAND_VERSION=v0.1.0` pins a release. `sand --version` says which one you have.
 
-Nothing gets installed on the box. The skill its agent reads goes over ssh out of this binary,
+Nothing gets installed on the box but sand's own Linux build at `~/.sand/bin/sand`, for its
+dispatcher and its events, which holds no credential. The skill its agent reads goes over ssh out of this binary,
 written by `sand init`, `sand new` and both `pull` commands before they hand the box any work.
 `sand skill install --remote` does it on demand, for a box being set up or before ssh'ing in to
 work by hand.
@@ -94,6 +95,7 @@ Give Jira tickets to agents from the Mac:
     sand new --inbox              # every repo's CSVs uploaded from the run board, from anywhere
     sand new                      # one ticket, typed or pasted at the prompt
     sand dispatch                 # run the box's dispatcher once: help requests and audits
+    sand watch install            # at login, notify you of questions, failed runs and uploads
 
 Before you are asked, a quick Haiku pass proposes each ticket's model (`opus`, `sonnet` or
 `haiku`) with a reason; answer `y <key>=<tier>` to change one. Each ticket gets a worktree on the box at `~/projects/<repo>-worktrees/<key>`, a branch

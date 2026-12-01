@@ -66,7 +66,7 @@ func root() *cobra.Command {
 	}
 	c.PersistentFlags().StringVar(&flagHost, "host", "", "sandbox ssh alias or user@host (overrides config)")
 	c.PersistentFlags().StringVar(&flagRemoteDir, "remote-dir", "", "base dir on the sandbox (overrides config)")
-	c.AddCommand(boxCmd(), ciCmd(), cleanupCmd(), dispatchCmd(), pullCmd(), commentsCmd(), configCmd(), initCmd(), issueCmd(), newCmd(), prCmd(), shotCmd(),
+	c.AddCommand(boxCmd(), watchCmd(), ciCmd(), cleanupCmd(), dispatchCmd(), pullCmd(), commentsCmd(), configCmd(), initCmd(), issueCmd(), newCmd(), prCmd(), shotCmd(),
 		signCmd(), skillCmd(), statusCmd(), upCmd())
 	return c
 }
