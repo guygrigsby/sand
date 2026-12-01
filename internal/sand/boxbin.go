@@ -102,8 +102,8 @@ func installBoxBinary(cfg Config, out io.Writer) (bool, error) {
 	}
 	sum := sha256.Sum256(body)
 	want := hex.EncodeToString(sum[:])
-	have, _ := exec.Command(sshBin(), cfg.Host, `sha256sum "$HOME"/`+boxBinaryPath+` 2>/dev/null`).Output()
-	if f := strings.Fields(string(have)); len(f) > 0 && f[0] == want {
+	have, _ := readBox(cfg, `sha256sum "$HOME"/`+boxBinaryPath+` 2>/dev/null`)
+	if f := strings.Fields(have); len(f) > 0 && f[0] == want {
 		return false, nil
 	}
 	remote := fmt.Sprintf(`set -e; b="$HOME"/%s; mkdir -p "$(dirname "$b")"; cat > "$b.new"; `+

@@ -87,9 +87,9 @@ func TestRunEndedReadIsBounded(t *testing.T) {
 	if err := syscall.Mkfifo(filepath.Join(dir, "end.md"), 0o600); err != nil {
 		t.Skip(err)
 	}
-	saved := eventReadTimeout
-	eventReadTimeout = 200 * time.Millisecond
-	t.Cleanup(func() { eventReadTimeout = saved })
+	saved := boxReadTimeout
+	boxReadTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { boxReadTimeout = saved })
 	start := time.Now()
 	err := handleEvent(Config{RemoteDir: base}, Event{Type: "run.ended", Repo: "o/r", Run: "20261201-170000-aaaaaa"}, func(string, string) error { return nil })
 	if err == nil || time.Since(start) > 5*time.Second {

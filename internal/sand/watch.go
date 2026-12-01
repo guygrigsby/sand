@@ -127,13 +127,13 @@ func watchBox(r io.Reader, acks io.Writer, log io.Writer, handle func(Event) err
 // boxWordRe is a word read back from the box for a notice: a run's kind or outcome.
 var boxWordRe = regexp.MustCompile(`\A[a-z][a-z-]{0,19}\z`)
 
-// eventReadTimeout bounds each read of the box for an event. Its files are the box's to make,
-// and a FIFO in place of one would block the read, and watch with it, forever.
-var eventReadTimeout = 30 * time.Second
+// boxReadTimeout bounds a read of a file the box made: a FIFO in place of one would block the
+// read, and watch with it, forever.
+var boxReadTimeout = 30 * time.Second
 
-// readBox runs one line on the box for an event, bounded in time.
+// readBox runs one line on the box that reads its files, bounded in time.
 func readBox(cfg Config, line string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), eventReadTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), boxReadTimeout)
 	defer cancel()
 	cmd := boxShell(cfg.Host, line)
 	c := exec.CommandContext(ctx, cmd.Path, cmd.Args[1:]...)

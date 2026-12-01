@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // The dispatcher on the box is sand itself, a Linux build of the same version. It is copied
@@ -112,5 +114,30 @@ func TestInstallingTheBoxsSandDispatchesOnce(t *testing.T) {
 	}
 	if _, err := os.Stat(calls); err == nil {
 		t.Error("dispatched again for an unchanged binary")
+	}
+}
+
+// watch installs the box's sand before every connection, and the box can put a FIFO where the
+// binary is. Asking its checksum is bounded, so that costs one failed connect, not watch.
+func TestBoxBinaryChecksumIsBounded(t *testing.T) {
+	harness(t)
+	local := filepath.Join(t.TempDir(), "sand-linux")
+	os.WriteFile(local, []byte("#!/bin/sh\n"), 0o755)
+	t.Setenv("SAND_BOX_BINARY", local)
+	installed := filepath.Join(os.Getenv("HOME"), ".sand", "bin", "sand")
+	os.MkdirAll(filepath.Dir(installed), 0o755)
+	if err := syscall.Mkfifo(installed, 0o600); err != nil {
+		t.Skip(err)
+	}
+	saved := boxReadTimeout
+	boxReadTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { boxReadTimeout = saved })
+	cfg, _ := Resolve(flagHost, flagRemoteDir)
+	done := make(chan error, 1)
+	go func() { _, err := installBoxBinary(cfg, &bytes.Buffer{}); done <- err }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("a FIFO in place of the box's sand hung the install")
 	}
 }
