@@ -188,17 +188,19 @@ func Sign(o SignOpts) (SignResult, error) {
 	if len(clean) > 0 {
 		fmt.Fprintf(o.Out, "%d already signed, keeping their hashes (%s)\n", len(clean), shortList(clean, 5))
 	}
-	fmt.Fprintf(o.Out, "Commit topology, including merges, will be preserved.\n\n")
-	if err := g.run("log", "--graph", "--format=%h  %G?  %s", head, "--not", base); err != nil {
-		return res, err
-	}
-
 	// A signature is a statement about content, and until now the operator was shown hashes
 	// and subject lines: the summary of work an agent did on another machine, not the work.
-	// The diffstat is the cheapest thing that answers "what am I putting my name on".
-	fmt.Fprintf(o.Out, "\nWhat the signature attests to, %s..%s:\n", base, short(head))
-	if err := g.run("diff", "--stat", base+"..HEAD"); err != nil {
-		return res, fmt.Errorf("showing the branch diffstat: %w", err)
+	// The diffstat is the cheapest thing that answers "what am I putting my name on". Shown when
+	// the operator is about to be asked; under --yes nobody is reading it.
+	if !o.Yes {
+		fmt.Fprintf(o.Out, "Commit topology, including merges, will be preserved.\n\n")
+		if err := g.show("log", "--graph", "--format=%h  %G?  %s", head, "--not", base); err != nil {
+			return res, err
+		}
+		fmt.Fprintf(o.Out, "\nWhat the signature attests to, %s..%s:\n", base, short(head))
+		if err := g.show("diff", "--stat", base+"..HEAD"); err != nil {
+			return res, fmt.Errorf("showing the branch diffstat: %w", err)
+		}
 	}
 
 	// Before the recovery branch and before the prompt: a refusal is not something to make
@@ -290,7 +292,7 @@ func Sign(o SignOpts) (SignResult, error) {
 	if len(unsigned) > 0 {
 		fmt.Fprintf(o.Out, "%d commit(s) still have no signature:\n", len(unsigned))
 		for _, c := range unsigned {
-			_ = g.run("show", "-s", "--format=  %h %s", c)
+			_ = g.show("show", "-s", "--format=  %h %s", c)
 		}
 		return res, fmt.Errorf("nothing was pushed; %s", restore)
 	}
@@ -317,10 +319,7 @@ func Sign(o SignOpts) (SignResult, error) {
 		fmt.Fprintf(o.Out, ", and the %d already-signed one(s) still have their hashes", len(clean))
 	}
 	fmt.Fprintln(o.Out, ".")
-	if err := g.run("log", "--graph", "--format=%h  status=%G?  signer=%GS  %s", branch, "--not", base); err != nil {
-		return res, err
-	}
-	fmt.Fprintf(o.Out, "\nRecovery branch retained as: %s\n", backup)
+	fmt.Fprintf(o.Out, "Recovery branch retained as: %s\n", backup)
 
 	return res, publish(g, o, answers, &res, branch, imported, head, remoteBefore)
 }
@@ -1151,10 +1150,21 @@ func (g gitCmd) capture(args ...string) (string, error) {
 	return strings.TrimSpace(string(b)), nil
 }
 
+// run is a git operation: fetch, switch, push, a rewrite. What git prints for one is git's
+// narration, not news, so it is kept and shown only when the operation fails, as the error's last
+// lines. sand says in its own words what happened.
 func (g gitCmd) run(args ...string) error {
-	// These commands write into sand's output stream. Letting Git start a pager for a
-	// large log or diffstat can close that stream early and abort signing with SIGPIPE.
-	// sand owns the prompt that follows the output, so print it directly instead.
+	out, err := exec.Command("git", append([]string{"--no-pager"}, args...)...).CombinedOutput()
+	if err != nil {
+		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		return fmt.Errorf("git %s: %w\n%s", strings.Join(args, " "), err, indent(strings.Join(lines[max(0, len(lines)-8):], "\n"), "  "))
+	}
+	return nil
+}
+
+// show prints what git says about the work, a commit list or a diffstat, for the operator to read
+// before answering a prompt. No pager: one could close sand's output early and abort signing.
+func (g gitCmd) show(args ...string) error {
 	return g.stream(exec.Command("git", append([]string{"--no-pager"}, args...)...))
 }
 

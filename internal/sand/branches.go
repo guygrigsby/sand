@@ -221,7 +221,10 @@ func eachBoxBranch(cmd *cobra.Command, fn func(boxBranch) error) error {
 	}
 	var o outcomes
 	for _, b := range branches {
-		fmt.Printf("\n== %s\n", b.label())
+		pendingHeader = "\n== " + b.label() + "\n"
+		if !lazyHeaders {
+			printHeader()
+		}
 		if b.err != nil {
 			o.add(b.label(), b.err)
 			continue
@@ -337,4 +340,20 @@ func runAgents(cfg Config, jobs []*agentJob) []error {
 	}
 	wg.Wait()
 	return errs
+}
+
+// lazyHeaders holds each branch's header back until the branch does something, so `up` over a
+// box with many idle branches prints no empty ones; the summary at the end names them all.
+// pendingHeader is the header waiting.
+var (
+	lazyHeaders   bool
+	pendingHeader string
+)
+
+// printHeader prints the branch header waiting, if any, once.
+func printHeader() {
+	if pendingHeader != "" {
+		fmt.Print(pendingHeader)
+		pendingHeader = ""
+	}
 }

@@ -202,7 +202,13 @@ in its local worktree or a temporary checkout, so the Mac checkout keeps its bra
 - **The prompt shows the diffstat, not just the subjects.** The operator is being asked to
   attest to work another machine did, and hashes plus subject lines are a summary written by the
   thing being vouched for. `git diff --stat <base>..HEAD` is the cheapest answer to "what am I
-  putting my name on", and it prints in the dry run too.
+  putting my name on", and it prints in the dry run too. Only when there is a prompt: under
+  `--yes` nobody is reading it, and it was most of what `up` printed.
+- **git's own output is shown only when git fails.** Fetches, switches, pushes and the rewrite
+  used to stream everything git said, which buried what sand was doing. `gitCmd.run` keeps it
+  and puts its last lines in the error. Under `--yes`, or a ticket's unattended run, `up` keeps
+  signing's narration too and prints it only if signing fails, and prints a branch's header only
+  when that branch does something; the summary at the end names every branch.
 - **Both prompts read one stdin through one reader.** A `bufio.Reader` per question swallows the
   next answer, which silently turned a "yes, push" into "not pushed" (`sign_test.go` covers it).
 - **Signing changes hashes.** A hash already quoted in a posted reply stops existing upstream, so

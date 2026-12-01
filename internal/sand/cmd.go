@@ -313,8 +313,11 @@ func runUp(cmd *cobra.Command, args []string) error {
 	if len(args) > 0 || flagPR != "" {
 		return runUpTarget(cmd, args, nil)
 	}
+	lazyHeaders = true
+	defer func() { lazyHeaders = false }()
 	return eachBoxBranch(cmd, func(b boxBranch) error {
 		if b.main {
+			printHeader()
 			// A repo that takes no PRs: sign what is past the remote and fast-forward it.
 			if err := signBranch(cmd, b.target.Branch, flagYes, true, !flagDryRun); err != nil {
 				return err
@@ -383,9 +386,14 @@ func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
 				return err
 			}
 		}
+		printHeader()
 		fmt.Printf("Title:   %q\n", target.Title)
-		fmt.Printf("Body:\n%s\n", indent(firstLines(string(description), 12), "  | "))
+		// The body is shown when the operator is about to be asked to open it, not otherwise.
+		if target.Ticket == "" {
+			fmt.Printf("Body:\n%s\n", indent(firstLines(string(description), 12), "  | "))
+		}
 	} else {
+		printHeader()
 		fmt.Printf("PR:      %s#%d %q\n", target.Slug(), target.Number, target.Title)
 	}
 	fmt.Printf("Branch:  %s → %s/%s\n", branch, flagRemote, flagBase)
@@ -409,6 +417,13 @@ func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
 
 	fmt.Println("\n1/4 sign")
 	boxURL, boxHost, boxCo := thisRepoOnBox(branch)
+	// With nobody to answer a prompt, signing's narration is kept and shown only if it fails:
+	// what up says after it is the news. A prompt needs it, so then it streams as before.
+	var signOut io.Writer = os.Stdout
+	var signLog bytes.Buffer
+	if flagYes || unattended {
+		signOut = &signLog
+	}
 	res, err := signWorktree(SignOpts{
 		Branch:            branch,
 		Remote:            flagRemote,
@@ -423,9 +438,10 @@ func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
 		Push:   !flagDryRun,
 		DryRun: flagDryRun,
 		In:     cmd.InOrStdin(),
-		Out:    os.Stdout,
+		Out:    signOut,
 	})
 	if err != nil {
+		os.Stdout.Write(signLog.Bytes())
 		return err
 	}
 	if res.Cancelled {
