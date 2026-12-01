@@ -308,8 +308,13 @@ func assignTickets(cfg Config, repo Target, tickets []Ticket, tiers map[string]t
 	}
 	live, taken := map[string]string{}, map[string]bool{}
 	for k, a := range all {
+		// A withdrawn ticket keeps its agent's name: it stays on the run board and can be
+		// reinstated. Only a merge, or clearing its directory, frees the name.
+		if !a.merged {
+			taken[a.agent] = true
+		}
 		if !a.withdrawn && !a.merged {
-			live[k], taken[a.agent] = a.agent, true
+			live[k] = a.agent
 		}
 	}
 	repoDir := cmp.Or(flagRepoDir, checkoutDir(repo))

@@ -53,7 +53,7 @@ func freeAgent(tier Tier, taken map[string]bool) (rosterAgent, error) {
 			return a, nil
 		}
 	}
-	return rosterAgent{}, fmt.Errorf("all 4 %s agents are busy; withdraw one, or answer <key>=<another tier> at the confirmation", tier)
+	return rosterAgent{}, fmt.Errorf("all 4 %s agents are taken by tickets on the box, withdrawn ones included until their directories are cleared; answer <key>=<another tier> at the confirmation", tier)
 }
 
 // triaged is triage's answer for one ticket.

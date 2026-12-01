@@ -78,6 +78,12 @@ func TestNewAssignsEveryTicketAndStartsTheirAgentsAtOnce(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(live, "ticket.md"), []byte("---\nkey: PLAT-9\nagent: djinn\n---\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// A withdrawn ticket keeps its name: it stays on the board and can be reinstated, and two
+	// agents called shedu would be two answers to one name.
+	withdrawn := filepath.Join(base, "o", "r", "tickets", "PLAT-8")
+	os.MkdirAll(withdrawn, 0o755)
+	os.WriteFile(filepath.Join(withdrawn, "ticket.md"), []byte("---\nkey: PLAT-8\nagent: shedu\n---\n"), 0o644)
+	os.WriteFile(filepath.Join(withdrawn, "withdrawn.md"), []byte("---\nreason: not now\n---\n"), 0o644)
 	csvFile := filepath.Join(t.TempDir(), "tickets.csv")
 	if err := os.WriteFile(csvFile, []byte("Issue key,Summary,Description\nPLAT-1,Fix the leak,It leaks.\nPLAT-2,Add a flag,Needs --x.\nPLAT-9,Taken,Already going.\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -114,8 +120,8 @@ echo "Jira: body" > "$d/pr-description.md"
 		t.Errorf("agents ran in %v", got)
 	}
 	for key, want := range map[string][]string{
-		"PLAT-1": {"agent: shedu", "branch: kim/PLAT-1-fix-the-leak", "worktree: " + wt("PLAT-1"), "It leaks."},
-		"PLAT-2": {"agent: simurgh", "branch: kim/PLAT-2-add-a-flag", "Needs --x."},
+		"PLAT-1": {"agent: simurgh", "branch: kim/PLAT-1-fix-the-leak", "worktree: " + wt("PLAT-1"), "It leaks."},
+		"PLAT-2": {"agent: zahhak", "branch: kim/PLAT-2-add-a-flag", "Needs --x."},
 	} {
 		rec := read(t, filepath.Join(base, "o", "r", "tickets", key, "ticket.md"))
 		for _, w := range want {
@@ -130,7 +136,7 @@ echo "Jira: body" > "$d/pr-description.md"
 	if mustRun(t, box, "git", "branch", "--show-current") != "feature" {
 		t.Error("new moved the box's primary checkout")
 	}
-	for _, w := range []string{"nothing  PLAT-9: already assigned to djinn", "ok       shedu PLAT-1", "ok       simurgh PLAT-2", "[shedu PLAT-1]"} {
+	for _, w := range []string{"nothing  PLAT-9: already assigned to djinn", "ok       simurgh PLAT-1", "ok       zahhak PLAT-2", "[simurgh PLAT-1]"} {
 		if !strings.Contains(printed, w) {
 			t.Errorf("output missing %q:\n%s", w, printed)
 		}
@@ -577,7 +583,7 @@ func TestNewGivesEachTicketAnAgentOfItsTier(t *testing.T) {
 	}
 }
 
-// Four agents per tier: a fifth ticket for a full tier fails, saying how to free one.
+// Four agents per tier: a fifth ticket for a full tier fails, saying what holds the names.
 func TestNewFailsATicketWhoseTierIsFull(t *testing.T) {
 	dir, remote := signRepo(t)
 	base, _ := harness(t)
@@ -598,7 +604,7 @@ func TestNewFailsATicketWhoseTierIsFull(t *testing.T) {
 	out := captureStdout(t)
 	err := runNew(nil, strings.NewReader("PLAT-1\nSmall thing\n.\ny\n"))
 	_ = cmd
-	if printed := out(); err == nil || !strings.Contains(printed, "all 4 haiku agents are busy") {
+	if printed := out(); err == nil || !strings.Contains(printed, "all 4 haiku agents are taken") {
 		t.Errorf("want a full-tier failure, got %v\n%s", err, printed)
 	}
 }

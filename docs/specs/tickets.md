@@ -69,8 +69,10 @@ withdrawal (see States).
 - `Publish` happens once. Later runs push to the published branch through `sand up`.
 - `branch` and `worktree` never change.
 
-Box-wide rules, outside any one assignment: one assignment per ticket key, and one assignment
-per agent name, among assignments not withdrawn. The Mac checks both before it creates one.
+Box-wide rules, outside any one assignment: one assignment per ticket key among assignments not
+withdrawn, and one assignment per agent name among assignments not merged. A withdrawn one keeps
+its name because it stays on the run board and can be reinstated: freeing it put two djinns on
+the board, APER-124 withdrawn and APT-549 live. The Mac checks both before it creates one.
 
 ### States
 
