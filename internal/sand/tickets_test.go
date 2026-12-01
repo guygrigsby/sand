@@ -717,3 +717,39 @@ func TestCheckAuditWantsTheRunsNotJustTheMarkers(t *testing.T) {
 		t.Error("forged audit markers opened the gate")
 	}
 }
+
+// A ticket with no audit is one whose run ended with nothing to start it, so `up` starts one
+// rather than only saying it waits.
+func TestUpStartsTheAuditItIsWaitingFor(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, _ := harness(t)
+	box, _, _ := boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	calls := fakeBoxSand(t)
+	branch := "kim/PLAT-1-fix-the-leak"
+	wt := filepath.Join(t.TempDir(), "PLAT-1")
+	mustRun(t, box, "git", "worktree", "add", "-b", branch, wt)
+	commit(t, wt, "leak.txt", "fixed\n", "leak: close the fd")
+	tdir := filepath.Join(base, "o", "r", "tickets", "PLAT-1")
+	if err := os.MkdirAll(tdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"pr-title.txt": "Close it\n", "pr-description.md": "Closes it.\n"} {
+		if err := os.WriteFile(filepath.Join(tdir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := upCmd()
+	cmd.SetIn(strings.NewReader("y\n"))
+	flagYes = true
+	t.Cleanup(func() { flagYes = false })
+	out := captureStdout(t)
+	_ = runUp(cmd, nil)
+	if printed := out(); !strings.Contains(printed, "started its audit") {
+		t.Errorf("did not say it started the audit:\n%s", printed)
+	}
+	waitFor(t, calls)
+	if !strings.Contains(read(t, calls), "box dispatch") {
+		t.Errorf("no dispatch started: %q", read(t, calls))
+	}
+}

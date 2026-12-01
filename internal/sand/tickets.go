@@ -648,5 +648,12 @@ func checkAudit(cfg Config, target Target) error {
 	case "answering":
 		return fmt.Errorf("%w: its agent is still answering its audit", errNothingToDo)
 	}
-	return fmt.Errorf("%w: waiting for its audit; it starts when the agent's run ends, or `sand dispatch` starts it now", errNothingToDo)
+	// No audit, and its agent's run has ended, so no run is left to start one: start it here.
+	if _, err := installBoxBinary(cfg, os.Stdout); err == nil {
+		_ = writeAuditModel(cfg)
+		if err := kickDispatch(cfg); err == nil {
+			return fmt.Errorf("%w: started its audit; `sand up` opens the PR once its agent has answered it", errNothingToDo)
+		}
+	}
+	return fmt.Errorf("%w: waiting for its audit, and the box's dispatcher would not start; `sand dispatch` says why", errNothingToDo)
 }

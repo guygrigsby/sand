@@ -57,7 +57,7 @@ func runDispatch() error {
 	if err != nil {
 		return err
 	}
-	if err := installBoxBinary(cfg, os.Stdout); err != nil {
+	if _, err := installBoxBinary(cfg, os.Stdout); err != nil {
 		return err
 	}
 	if err := writeAuditModel(cfg); err != nil {
@@ -85,25 +85,26 @@ func writeAuditModel(cfg Config) error {
 // installBoxBinary puts this version's Linux build at ~/.sand/bin/sand on the box when the bytes
 // there differ. The byte count is checked on arrival for the reason the skill's is: a dropped
 // connection reaches `cat` as an ordinary end of input, and half a binary would install clean.
-func installBoxBinary(cfg Config, out io.Writer) error {
+// It reports whether it installed anything.
+func installBoxBinary(cfg Config, out io.Writer) (bool, error) {
 	arch, err := boxArch(cfg.Host)
 	if err != nil {
-		return err
+		return false, err
 	}
 	local, err := localBoxBinary(arch)
 	if err != nil {
-		return err
+		return false, err
 	}
 	body, err := os.ReadFile(local)
 	if err != nil {
-		return fmt.Errorf("no Linux build of sand at %s for the box's dispatcher, so help and audits "+
+		return false, fmt.Errorf("no Linux build of sand at %s for the box's dispatcher, so help and audits "+
 			"will not run: `make install` builds it, or reinstall with install.sh", local)
 	}
 	sum := sha256.Sum256(body)
 	want := hex.EncodeToString(sum[:])
 	have, _ := exec.Command(sshBin(), cfg.Host, `sha256sum "$HOME"/`+boxBinaryPath+` 2>/dev/null`).Output()
 	if f := strings.Fields(string(have)); len(f) > 0 && f[0] == want {
-		return nil
+		return false, nil
 	}
 	remote := fmt.Sprintf(`set -e; b="$HOME"/%s; mkdir -p "$(dirname "$b")"; cat > "$b.new"; `+
 		`n=$(wc -c < "$b.new" | tr -d ' '); [ "$n" -eq %d ] || { rm -f "$b.new"; echo "arrived as $n bytes of %d" >&2; exit 1; }; `+
@@ -111,8 +112,21 @@ func installBoxBinary(cfg Config, out io.Writer) error {
 	cmd := exec.Command(sshBin(), cfg.Host, remote)
 	cmd.Stdin = bytes.NewReader(body)
 	if msg, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("installing sand on %s: %w (%s)", cfg.Host, err, strings.TrimSpace(string(msg)))
+		return false, fmt.Errorf("installing sand on %s: %w (%s)", cfg.Host, err, strings.TrimSpace(string(msg)))
 	}
 	fmt.Fprintf(out, "%s:~/%s installed (%s, %s)\n", cfg.Host, boxBinaryPath, arch, want[:12])
+	return true, nil
+}
+
+// kickDispatch starts one dispatch on the box as its own unit and returns at once. Runs dispatch
+// when they end; this is for work that is waiting with no run left to end: it finished before
+// the box had a dispatcher, or under an older one.
+func kickDispatch(cfg Config) error {
+	line := `export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; ` +
+		`systemd-run --user --quiet --collect --unit="sand-dispatch-$(date +%s%N)" -- "$HOME"/` + boxBinaryPath +
+		" box dispatch --remote-dir " + remoteQuote(cfg.RemoteDir)
+	if out, err := boxShell(cfg.Host, line).CombinedOutput(); err != nil {
+		return fmt.Errorf("starting a dispatch on %s: %w (%s)", cfg.Host, err, strings.TrimSpace(string(out)))
+	}
 	return nil
 }

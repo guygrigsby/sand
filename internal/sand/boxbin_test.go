@@ -21,7 +21,7 @@ func TestBoxBinaryInstallsOnceAndAgainWhenItChanges(t *testing.T) {
 	installed := filepath.Join(os.Getenv("HOME"), ".sand", "bin", "sand")
 
 	var out bytes.Buffer
-	if err := installBoxBinary(cfg, &out); err != nil {
+	if _, err := installBoxBinary(cfg, &out); err != nil {
 		t.Fatal(err)
 	}
 	if got := read(t, installed); got != "#!/bin/sh\necho v1\n" {
@@ -31,13 +31,13 @@ func TestBoxBinaryInstallsOnceAndAgainWhenItChanges(t *testing.T) {
 		t.Error("not executable")
 	}
 	out.Reset()
-	if err := installBoxBinary(cfg, &out); err != nil || strings.Contains(out.String(), "installed") {
+	if _, err := installBoxBinary(cfg, &out); err != nil || strings.Contains(out.String(), "installed") {
 		t.Errorf("resent an unchanged binary: %v %q", err, out.String())
 	}
 	if err := os.WriteFile(local, []byte("#!/bin/sh\necho v2\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := installBoxBinary(cfg, &out); err != nil || read(t, installed) != "#!/bin/sh\necho v2\n" {
+	if _, err := installBoxBinary(cfg, &out); err != nil || read(t, installed) != "#!/bin/sh\necho v2\n" {
 		t.Errorf("did not replace a changed binary: %v", err)
 	}
 }
@@ -49,7 +49,7 @@ func TestBoxBinaryMissingIsAWarning(t *testing.T) {
 	t.Setenv("SAND_BOX_BINARY", filepath.Join(t.TempDir(), "absent"))
 	cfg, _ := Resolve(flagHost, flagRemoteDir)
 	var out bytes.Buffer
-	if err := installBoxBinary(cfg, &out); err == nil || !strings.Contains(err.Error(), "make install") {
+	if _, err := installBoxBinary(cfg, &out); err == nil || !strings.Contains(err.Error(), "make install") {
 		t.Errorf("want an error naming the fix, got %v", err)
 	}
 }
@@ -74,5 +74,43 @@ func TestDispatchCommandRunsTheBoxsDispatcher(t *testing.T) {
 	}
 	if got := read(t, filepath.Join(base, "audit-model")); got != "some/glm\n" {
 		t.Errorf("audit-model %q", got)
+	}
+}
+
+// fakeBoxSand is a box binary that records each dispatch it is started for.
+func fakeBoxSand(t *testing.T) (calls string) {
+	t.Helper()
+	calls = filepath.Join(t.TempDir(), "calls")
+	local := filepath.Join(t.TempDir(), "sand-linux")
+	if err := os.WriteFile(local, []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> "+calls+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SAND_BOX_BINARY", local)
+	return calls
+}
+
+// A dispatcher installed or replaced takes one dispatch at once, so work that finished while there
+// was none, or an older one, moves without anyone running `sand dispatch`.
+func TestInstallingTheBoxsSandDispatchesOnce(t *testing.T) {
+	base, _ := harness(t)
+	calls := fakeBoxSand(t)
+	cfg, _ := Resolve(flagHost, flagRemoteDir)
+	captureStdout(t)
+	if err := ensureRemoteSkill(cfg, os.Stdout); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, calls)
+	if got := read(t, calls); !strings.Contains(got, "box dispatch --remote-dir "+base) {
+		t.Errorf("dispatched with %q", got)
+	}
+	// Unchanged, it does not dispatch again: that is the runs' job.
+	if err := os.Remove(calls); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureRemoteSkill(cfg, os.Stdout); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(calls); err == nil {
+		t.Error("dispatched again for an unchanged binary")
 	}
 }

@@ -278,6 +278,12 @@ as waiting.
 - **The model id is config.** `pi` resolved the short `zai/glm-5.3` to a provider with no login, and
   only the full `vercel-ent-zdr/zai/glm-5.3` reached it. Which ids work depends on each person's
   providers, so it is `audit_model`, which the Mac writes to the box as `<remote_dir>/audit-model`.
+- **Nothing waits for `sand dispatch`.** Runs dispatch when they end. What that misses is work left
+  waiting with no run to end: runs that ended before the box had a dispatcher, or under an older
+  one. So installing or updating the box's sand starts one dispatch, and `up` starts one for a
+  ticket it finds with no audit, then lists it as "started its audit". Five aperture tickets sat
+  unaudited because their runs all ended before the dispatcher existed, and `up` only said they
+  waited.
 - **`sand dispatch` runs one dispatch from the Mac.** Runs dispatch on their own when they end. This
   is for work that finished before the box had its dispatcher, or a step whose cause was fixed.
 

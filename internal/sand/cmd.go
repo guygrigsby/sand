@@ -825,10 +825,17 @@ func ensureRemoteSkill(cfg Config, out io.Writer) error {
 	}
 	// The dispatcher's binary travels with the skill. Without it agents still run; what is lost
 	// is the help and audit steps between runs, so it warns rather than stops.
-	if err := installBoxBinary(cfg, out); err != nil {
+	changed, err := installBoxBinary(cfg, out)
+	switch {
+	case err != nil:
 		warn(err.Error())
-	} else if err := writeAuditModel(cfg); err != nil {
-		warn(err.Error())
+	case writeAuditModel(cfg) != nil:
+		warn("could not write the audit model on " + cfg.Host)
+	case changed:
+		// A new dispatcher catches up on what waited while there was none, or an older one.
+		if err := kickDispatch(cfg); err != nil {
+			warn(err.Error())
+		}
 	}
 	if len(got.Absent) == len(harnesses) {
 		// The file is there and nothing reads it. The agent still starts, since it may be
