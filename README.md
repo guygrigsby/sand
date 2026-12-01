@@ -93,6 +93,7 @@ Give Jira tickets to agents from the Mac:
     sand new tickets.csv          # every ticket in a Jira CSV export, each to its own agent
     sand new --inbox              # every repo's CSVs uploaded from the run board, from anywhere
     sand new                      # one ticket, typed or pasted at the prompt
+    sand dispatch                 # run the box's dispatcher once: help requests and audits
 
 Before you are asked, a quick Haiku pass proposes each ticket's model (`opus`, `sonnet` or
 `haiku`) with a reason; answer `y <key>=<tier>` to change one. Each ticket gets a worktree on the box at `~/projects/<repo>-worktrees/<key>`, a branch

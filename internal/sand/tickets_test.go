@@ -156,6 +156,7 @@ func TestUpOpensATicketAsADraftPR(t *testing.T) {
 	if err := os.MkdirAll(tdir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	auditDone(t, base, "PLAT-1")
 	for name, body := range map[string]string{"pr-title.txt": "Close the leaked fd\n", "pr-description.md": "Jira: PLAT-1\n\nCloses it.\n"} {
 		if err := os.WriteFile(filepath.Join(tdir, name), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
@@ -628,5 +629,63 @@ func TestNumericTaskKeys(t *testing.T) {
 	}
 	if got := string(withFixes([]byte("Body.\n"), link)); got != "Body.\n" {
 		t.Errorf("added a Fixes line with no link: %q", got)
+	}
+}
+
+// auditDone records a ticket's audit as answered: the report, and an agent run that took it in
+// and ended.
+func auditDone(t *testing.T, base, key string) {
+	t.Helper()
+	tdir := filepath.Join(base, "o", "r", "tickets", key)
+	run := filepath.Join(base, "o", "r", "runs", "20261201-120000-bbbbbb")
+	for p, body := range map[string]string{
+		filepath.Join(tdir, "audit.md"):         "---\noutcome: done\n---\n\nNo findings.\n",
+		filepath.Join(tdir, "audit-resumed.md"): "---\nrun: 20261201-120000-bbbbbb\n---\n",
+		filepath.Join(run, "end.md"):            "---\noutcome: finished\n---\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A ticket's PR opens only once GLM's audit has been answered, so it is never opened over
+// findings nobody looked at.
+func TestUpWaitsForATicketsAudit(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, ghLog := harness(t)
+	box, _, _ := boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	branch := "kim/PLAT-1-fix-the-leak"
+	wt := filepath.Join(t.TempDir(), "PLAT-1")
+	mustRun(t, box, "git", "worktree", "add", "-b", branch, wt)
+	commit(t, wt, "leak.txt", "fixed\n", "leak: close the fd")
+	mustRun(t, dir, "git", "config", "url."+wt+".insteadOf", "box:"+wt)
+	tdir := filepath.Join(base, "o", "r", "tickets", "PLAT-1")
+	if err := os.MkdirAll(tdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"pr-title.txt": "Close it\n", "pr-description.md": "Closes it.\n"} {
+		if err := os.WriteFile(filepath.Join(tdir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := mustRun(t, wt, "git", "rev-parse", "HEAD")
+	cmd := upCmd()
+	cmd.SetIn(strings.NewReader("y\n"))
+	flagYes = true
+	t.Cleanup(func() { flagYes = false })
+	out := captureStdout(t)
+	if err := runUp(cmd, nil); err != nil {
+		t.Fatalf("up: %v\n%s", err, out())
+	}
+	if printed := out(); !strings.Contains(printed, "waiting for its audit") {
+		t.Errorf("did not say the PR waits for the audit:\n%s", printed)
+	}
+	if strings.Contains(read(t, ghLog), "pr\ncreate") || mustRun(t, wt, "git", "rev-parse", "HEAD") != before {
+		t.Error("signed or opened a ticket whose audit has not run")
 	}
 }

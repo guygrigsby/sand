@@ -236,6 +236,25 @@ each step, so a second dispatch over the same files does nothing:
 - **A request that arrives while the requester still runs waits.** The helper cannot take the lock,
   so the step is left for the dispatch that the requester's own end starts.
 
+## The audit: GLM-5.3 over every finished branch
+
+A ticket's branch is finished when its agent writes a PR description. The next dispatch starts an
+audit: `pi` at `audit_model` (GLM-5.3 by default), in the worktree under its lock, reading
+`git diff <base_commit>..HEAD`, told to change nothing. When it ends, its report becomes
+`tickets/<key>/audit.md`, and the agent's own session resumes with the findings to fix with a test
+or to answer. `sand up` opens the ticket's PR only once that run has ended, and until then lists it
+as waiting.
+
+- **A report must begin with `AUDIT REPORT`.** `pi` exits 0 when it never reached a model and prints
+  its error as the output. That once read as a finished audit. Without the line, audit.md records
+  `outcome: failed` with the output, the agent is not resumed with an error message as findings,
+  and `up` shows why.
+- **The model id is config.** `pi` resolved the short `zai/glm-5.3` to a provider with no login, and
+  only the full `vercel-ent-zdr/zai/glm-5.3` reached it. Which ids work depends on each person's
+  providers, so it is `audit_model`, which the Mac writes to the box as `<remote_dir>/audit-model`.
+- **`sand dispatch` runs one dispatch from the Mac.** Runs dispatch on their own when they end. This
+  is for work that finished before the box had its dispatcher, or a step whose cause was fixed.
+
 ## Creating a PR: `sand pr create`
 
 `pr create` closes the gap between finished code on the box and prose GitHub can open. It starts one agent for every box branch with no open PR and commits over the base, all at once, each in its branch's checkout under that checkout's lock. Each reads the full branch diff and commit history and uses the voice skill's `pr-description` register: `~/.claude/voice/rules.md`, `~/.claude/voice/voice.md` and matching corpus samples. A branch named for an issue also gets its existing `issue.md`; other branches need no issue. The agent writes a one-line `pr-title.txt` and byte-preserved GitHub Markdown to `pr-description.md` under `issue-<n>/` for an issue's branch, else `pr-draft/<branch>/`. That second directory used to be one `pr-draft/` per repo, which two branches without issues would have overwritten for each other. Code fences need no transport encoding or parsing because the body stays a file through `gh pr create --body-file`.

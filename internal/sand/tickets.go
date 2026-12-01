@@ -603,3 +603,29 @@ func moveInbox(cfg Config, inbox, f, to, why string) {
 		warn(fmt.Sprintf("could not move %s.taking to %s/ on %s (%v, %s); the next run takes it again", f, to, cfg.Host, err, strings.TrimSpace(string(out))))
 	}
 }
+
+// checkAudit is the gate before a ticket's PR opens: GLM's audit has run, and the agent's session
+// that took its findings in has ended. A failed audit says what to do in its own audit.md.
+func checkAudit(cfg Config, target Target) error {
+	dir := target.ticketPath(cfg.RemoteDir, target.Ticket)
+	runs := path.Join(cfg.RemoteDir, segment(target.Owner), segment(target.Repo), "runs")
+	remote := "cd " + remoteQuote(dir) + " 2>/dev/null || exit 0; " +
+		`if [ ! -e audit.md ]; then echo none; exit 0; fi; ` +
+		`if grep -q '^outcome: failed' audit.md; then echo failed; cat audit.md; exit 0; fi; ` +
+		`r=$(sed -n 's/^run: //p' audit-resumed.md 2>/dev/null); ` +
+		`if [ -z "$r" ]; then echo answering; elif [ "$r" = none ] || [ -e ` + remoteQuote(runs) + `/"$r"/end.md ]; then echo done; else echo answering; fi`
+	out, err := boxShell(cfg.Host, remote).Output()
+	if err != nil {
+		return fmt.Errorf("reading %s's audit on %s: %w", target.Ticket, cfg.Host, err)
+	}
+	state, rest, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	switch state {
+	case "done":
+		return nil
+	case "failed":
+		return fmt.Errorf("%s's audit failed, so its PR does not open:\n%s", target.Ticket, indent(frontMatterBody(rest), "  "))
+	case "answering":
+		return fmt.Errorf("%w: its agent is still answering its audit", errNothingToDo)
+	}
+	return fmt.Errorf("%w: waiting for its audit; it starts when the agent's run ends, or `sand dispatch` starts it now", errNothingToDo)
+}
