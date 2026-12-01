@@ -474,6 +474,9 @@ func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
 			len(unverified))
 	}
 
+	if !flagDryRun {
+		recordPublication(cfg, target, branch)
+	}
 	if create {
 		fmt.Println("\n4/4 replies\n  no review replies yet")
 		return nil
@@ -1914,4 +1917,30 @@ func byCommentID(files []threadFile) map[int64]Thread {
 		out[f.thread.Meta.CommentID] = f.thread
 	}
 	return out
+}
+
+// recordPublication writes a ticket's published.md once its PR is open and verified: the PR, its
+// URL and the signed head, the record the run board reads as "its PR is open". It is written for
+// a PR up opened and for one already open, so a PR opened before this existed gets one on its next
+// up. A branch that is not a ticket's has none. Failing to write it is a warning: the PR is open.
+func recordPublication(cfg Config, target Target, branch string) {
+	key := target.Ticket
+	if key == "" {
+		var ok bool
+		if key, ok = ticketFromBranch(cfg.BranchPrefix, branch); !ok {
+			return
+		}
+	}
+	head, err := gitCmd{out: io.Discard}.capture("rev-parse", flagRemote+"/"+branch)
+	if err != nil {
+		warn(fmt.Sprintf("%s's PR is open, but its published.md was not written: %v", key, err))
+		return
+	}
+	td := remoteQuote(target.ticketPath(cfg.RemoteDir, key))
+	cmd := boxShell(cfg.Host, "[ -d "+td+" ] || exit 0; cat > "+td+"/.published.md.tmp && mv "+td+"/.published.md.tmp "+td+"/published.md")
+	cmd.Stdin = strings.NewReader(fmt.Sprintf("---\npr: %d\nurl: %s\nhead: %s\npublished_at: %s\n---\n",
+		target.Number, target.URL, strings.TrimSpace(head), time.Now().UTC().Format(time.RFC3339)))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		warn(fmt.Sprintf("%s's PR is open, but its published.md was not written on %s: %v (%s)", key, cfg.Host, err, strings.TrimSpace(string(out))))
+	}
 }

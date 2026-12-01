@@ -191,6 +191,14 @@ func TestUpOpensATicketAsADraftPR(t *testing.T) {
 	if body := read(t, os.Getenv("GH_PR_BODY")); !strings.HasSuffix(body, "\n\nFixes https://tailscale.atlassian.net/browse/PLAT-1\n") {
 		t.Errorf("the PR body does not end with the ticket's Fixes link:\n%q", body)
 	}
+	// The ticket's Publication, which the run board reads as "its PR is open".
+	head := strings.TrimSpace(mustRun(t, remote, "git", "rev-parse", branch))
+	pub := read(t, filepath.Join(tdir, "published.md"))
+	for _, want := range []string{"pr: 42", "url: https://github.com/o/r/pull/42", "head: " + head, "published_at: "} {
+		if !strings.Contains(pub, want) {
+			t.Errorf("published.md missing %q:\n%s", want, pub)
+		}
+	}
 }
 
 // The link is the Mac's to add, so with no Jira site configured the PR does not open, and

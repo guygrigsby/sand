@@ -244,7 +244,8 @@ writes it at the end of a `work` or `description` run.
 ## Publication
 
 Value object, owned by `Assignment`, stored as `published.md`. Exists exactly when the Mac
-opened the PR.
+has seen the PR open: `up` writes it once a ticket's PR is open and verified, whether it just
+opened it or found it open, so a PR opened before this was written gets one on its next `up`.
 
 ### Fields
 
