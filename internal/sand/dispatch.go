@@ -111,6 +111,9 @@ func Dispatch(base string, out io.Writer) error {
 		dir := filepath.Dir(p)
 		repoDir := filepath.Dir(filepath.Dir(dir))
 		repo := Target{Owner: filepath.Base(filepath.Dir(repoDir)), Repo: filepath.Base(repoDir)}
+		if err := stepHelpRetry(base, repo, dir); err != nil {
+			errs = append(errs, err)
+		}
 		errs = append(errs, recordStep(dir, stepHelp(base, repo, dir, out)))
 	}
 	tickets, _ := filepath.Glob(filepath.Join(base, "*", "*", "tickets", "*", "ticket.md"))
@@ -119,6 +122,9 @@ func Dispatch(base string, out io.Writer) error {
 		dir := filepath.Dir(p)
 		repoDir := filepath.Dir(filepath.Dir(dir))
 		repo := Target{Owner: filepath.Base(filepath.Dir(repoDir)), Repo: filepath.Base(repoDir)}
+		if err := stepRetry(base, repo, dir, out); err != nil {
+			errs = append(errs, err)
+		}
 		errs = append(errs, recordStep(dir, stepChecks(base, repo, dir, out)))
 	}
 	return errors.Join(errs...)
@@ -612,6 +618,12 @@ func resumeArgs(ticket, session string) []string {
 
 // latestSession is the session of the ticket's newest work or resume run.
 func latestSession(base string, repo Target, key string) string {
+	_, session := latestWorkRun(base, repo, key)
+	return session
+}
+
+// latestWorkRun is the ticket's newest work or resume run with a session: its id and session.
+func latestWorkRun(base string, repo Target, key string) (run, session string) {
 	runs, _ := filepath.Glob(filepath.Join(base, repo.Owner, repo.Repo, "runs", "*", "run.md"))
 	slices.Sort(runs)
 	for i := len(runs) - 1; i >= 0; i-- {
@@ -619,11 +631,11 @@ func latestSession(base string, repo Target, key string) string {
 		kind := frontMatterValue(rec, "kind")
 		if frontMatterValue(rec, "ticket") == key && (kind == "work" || kind == "resume") {
 			if s := frontMatterValue(rec, "session"); s != "" {
-				return s
+				return filepath.Base(filepath.Dir(runs[i])), s
 			}
 		}
 	}
-	return ""
+	return "", ""
 }
 
 // resultText is the final answer in a stream-json log: the last result event.

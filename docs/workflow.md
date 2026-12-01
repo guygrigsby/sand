@@ -256,6 +256,12 @@ each step, so a second dispatch over the same files does nothing:
   record of the path. Those checks stop mistakes and lazy misuse. Real separation would take a
   user per agent, and nothing in sand's threat model needs one yet. The boundary that holds is
   the ring's: no credential on the box, signing and publishing on the Mac.
+- **Retry on the run board redoes one failed step.** The page writes `retry.md`, then starts a
+  dispatch, which sets the failed step's markers aside as `<name>.failed-<run>.md` and takes the
+  step again in the same pass; `retry.md` becomes `retried-<ts>.md` saying what it redid. The
+  table is in `docs/specs/tickets.md`. Guy withdrew four tickets whose only failure was a resume
+  sand broke, because withdrawing was the only button there was, and a withdrawal is final.
+  Nothing retries on its own: each resume reloads the agent's whole session, which costs.
 - **A step that keeps failing says so.** Its error goes to `dispatch-error.md` in the help or ticket
   directory, which `up` shows, rather than repeating unseen on every dispatch.
 - **The requester ends its turn rather than waiting.** A headless agent polling for a file burns

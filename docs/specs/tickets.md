@@ -293,12 +293,13 @@ ticket, in order, it redoes the first step that applies:
 | Failed step | Evidence | What dispatch does |
 |---|---|---|
 | Stuck | `dispatch-error.md` | Removes it and takes the step it names again |
-| Audit | `audit.md` with `outcome: failed` | Sets `audit-run.md` and `audit.md` aside, and audits again |
-| Resume after the audit | `audit-resumed.md` naming a run that did not finish | Sets it aside, and resumes the agent with the findings again |
+| A check, the audit then the peer review | `<check>.md` with `outcome: failed` | Sets `<check>-run.md` and `<check>.md` aside, and runs the check again |
+| The answer to a check | `<check>-resumed.md` naming a run that did not finish | Sets it aside, and resumes the agent with the findings again |
 | Work | The ticket's newest work or resume run ended `failed` or `lost`, with no PR description | Resumes the agent's session: "your last run ended <outcome>; carry on with the ticket" |
 
-For a help request, the failed step is its helper run, or its requester's resume, and dispatch
-sets that marker aside and takes the step again.
+For a help request, the failed step is a stuck dispatch or its requester's resume, and dispatch
+sets that marker aside and takes the step again. A helper run that failed is not one: its
+failure is already the answer the requester resumed with.
 
 "Sets aside" renames a marker to `<name>.failed-<run>.md`, so the record of what failed stays
 beside it. When dispatch has taken the step, `retry.md` becomes `retried-<yyyymmdd-hhmmss>.md`.
