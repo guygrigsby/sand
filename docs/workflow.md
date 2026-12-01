@@ -278,6 +278,12 @@ as waiting.
 - **The model id is config.** `pi` resolved the short `zai/glm-5.3` to a provider with no login, and
   only the full `vercel-ent-zdr/zai/glm-5.3` reached it. Which ids work depends on each person's
   providers, so it is `audit_model`, which the Mac writes to the box as `<remote_dir>/audit-model`.
+- **A failed resume shuts the gate and is not retried by itself.** `up` wants the resume run to
+  have finished, not just ended: four aperture resumes failed, and the gate read them as answered.
+  It names the run and says to delete `audit-resumed.md` once the cause is fixed. Retrying on its
+  own would reload the agent's whole session on every dispatch, about $9 for one of them.
+- **An assignment with no tier resumes on the model it ran on.** Tickets assigned before the roster
+  have no `tier` in `ticket.md`, and passing an empty `--model` made the API refuse every resume.
 - **Nothing waits for `sand dispatch`.** Runs dispatch when they end. What that misses is work left
   waiting with no run to end: runs that ended before the box had a dispatcher, or under an older
   one. So installing or updating the box's sand starts one dispatch, and `up` starts one for a

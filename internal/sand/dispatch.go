@@ -205,8 +205,7 @@ func resumeWithAudit(base string, repo Target, dir, ticket, key string, out io.W
 		return writeAtomic(filepath.Join(dir, "audit-resumed.md"), "---\nrun: none\nwhy: no session to resume\n---\n")
 	}
 	id := runID()
-	argv := append(append([]string(nil), dispatchHarness...), "--model", frontMatterValue(ticket, "tier"),
-		"--resume", session, "--permission-mode", "bypassPermissions")
+	argv := resumeArgs(ticket, session)
 	run := AgentRun{
 		Dir: worktree, Lock: dispatchCheckout(worktree).lock(base, repo.Repo),
 		Command: argv, Prompt: fmt.Sprintf("GLM-5.3 audited your branch for ticket %s. Its findings:\n\n%s\n\n"+
@@ -449,8 +448,7 @@ func resumeRequester(base string, repo Target, dir, ticket, key string, out io.W
 	resp := readFile(filepath.Join(dir, "response.md"))
 	helper := frontMatterValue(resp, "helper")
 	id := runID()
-	argv := append(append([]string(nil), dispatchHarness...), "--model", frontMatterValue(ticket, "tier"),
-		"--resume", session, "--permission-mode", "bypassPermissions")
+	argv := resumeArgs(ticket, session)
 	run := AgentRun{
 		Dir: worktree, Lock: dispatchCheckout(worktree).lock(base, repo.Repo),
 		Command: argv, Prompt: fmt.Sprintf("%s answered your help request %s:\n\n%s\n\nCarry on with ticket %s.",
@@ -466,6 +464,17 @@ func resumeRequester(base string, repo Target, dir, ticket, key string, out io.W
 	}
 	fmt.Fprintf(out, "resumed %s's session on %s with %s's answer, as %s\n", frontMatterValue(ticket, "agent"), key, helper, run.Unit)
 	return writeAtomic(filepath.Join(dir, "resumed.md"), "---\nrun: "+id+"\n---\n")
+}
+
+// resumeArgs continues a session at its ticket's tier. An assignment made before agents had tiers
+// has none in ticket.md, and passing `--model ""` made the API refuse every resume, so with no tier
+// the session continues on the model it already ran on.
+func resumeArgs(ticket, session string) []string {
+	argv := append([]string(nil), dispatchHarness...)
+	if tier, ok := parseTier(frontMatterValue(ticket, "tier")); ok {
+		argv = append(argv, "--model", string(tier))
+	}
+	return append(argv, "--resume", session, "--permission-mode", "bypassPermissions")
 }
 
 // latestSession is the session of the ticket's newest work or resume run.

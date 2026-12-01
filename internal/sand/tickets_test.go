@@ -753,3 +753,18 @@ func TestUpStartsTheAuditItIsWaitingFor(t *testing.T) {
 		t.Errorf("no dispatch started: %q", read(t, calls))
 	}
 }
+
+// A resume that failed answered nothing, so the audit gate stays shut and says why.
+func TestCheckAuditTreatsAFailedResumeAsNotAnswered(t *testing.T) {
+	base, _ := harness(t)
+	auditDone(t, base, "PLAT-1")
+	end := filepath.Join(base, "o", "r", "runs", "20261201-120000-bbbbbb", "end.md")
+	if err := os.WriteFile(end, []byte("---\noutcome: failed\nexit_code: 1\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := Resolve(flagHost, flagRemoteDir)
+	err := checkAudit(cfg, Target{Owner: "o", Repo: "r", Ticket: "PLAT-1"})
+	if err == nil || !strings.Contains(err.Error(), "failed") {
+		t.Errorf("want the failed resume reported, got %v", err)
+	}
+}

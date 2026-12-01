@@ -627,7 +627,8 @@ func checkAudit(cfg Config, target Target) error {
 		`r=$(fm run audit-resumed.md 2>/dev/null); ` +
 		`case $r in "") echo answering; exit 0 ;; none) echo done; exit 0 ;; ` + id + `) ;; *) echo forged; exit 0 ;; esac; ` +
 		`grep -q '^kind: resume$' ` + runs + `/"$r"/run.md && grep -qxF ` + ticket + ` ` + runs + `/"$r"/run.md || { echo forged; exit 0; }; ` +
-		`if [ -e ` + runs + `/"$r"/end.md ]; then echo done; else echo answering; fi`
+		`if [ ! -e ` + runs + `/"$r"/end.md ]; then echo answering; exit 0; fi; ` +
+		`o=$(fm outcome ` + runs + `/"$r"/end.md); if [ "$o" = finished ]; then echo done; else echo "resume-failed $o $r"; fi`
 	out, err := boxShell(cfg.Host, remote).Output()
 	if err != nil {
 		return fmt.Errorf("reading %s's audit on %s: %w", target.Ticket, cfg.Host, err)
@@ -647,6 +648,13 @@ func checkAudit(cfg Config, target Target) error {
 			target.Ticket, cfg.Host, dir)
 	case "answering":
 		return fmt.Errorf("%w: its agent is still answering its audit", errNothingToDo)
+	}
+	// A resume that failed answered nothing. It is not retried by itself, since each resume reloads
+	// the agent's whole session and a persistent error would spend that again on every dispatch.
+	if f := strings.Fields(state); len(f) == 3 && f[0] == "resume-failed" {
+		return fmt.Errorf("%s's agent did not answer its audit: its resume run %s ended %s (log: %s:%s/%s/log). "+
+			"Once the cause is fixed, delete audit-resumed.md in %s:%s and `sand dispatch` resumes it again",
+			target.Ticket, f[2], f[1], cfg.Host, path.Join(cfg.RemoteDir, segment(target.Owner), segment(target.Repo), "runs"), f[2], cfg.Host, dir)
 	}
 	// No audit, and its agent's run has ended, so no run is left to start one: start it here.
 	if _, err := installBoxBinary(cfg, os.Stdout); err == nil {

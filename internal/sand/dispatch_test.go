@@ -362,3 +362,28 @@ func TestDispatchResumesOnlyTheTicketsOwnAgent(t *testing.T) {
 		t.Errorf("resumed a session for an answer that is not the ticket's agent's:\n%s", b)
 	}
 }
+
+// Assignments made before agents had tiers have no tier in ticket.md. Resuming them passed
+// `--model ""`, which the API refuses, so every resume failed. With no tier the session resumes on
+// the model it already had.
+func TestResumeWithNoTierPassesNoEmptyModel(t *testing.T) {
+	base, worktree, calls := dispatchBox(t)
+	tdir := finishedTicket(t, base, worktree)
+	tmd := strings.Replace(read(t, filepath.Join(tdir, "ticket.md")), "tier: sonnet\n", "", 1)
+	if err := os.WriteFile(filepath.Join(tdir, "ticket.md"), []byte(tmd), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fakeAuditor(t, "AUDIT REPORT\nNo findings.")
+	if err := Dispatch(base, os.Stdout); err != nil {
+		t.Fatal(err)
+	}
+	waitForEnd(t, base, filepath.Join(tdir, "audit-run.md"))
+	if err := Dispatch(base, os.Stdout); err != nil {
+		t.Fatal(err)
+	}
+	waitForEnd(t, base, filepath.Join(tdir, "audit-resumed.md"))
+	got := read(t, calls)
+	if !strings.Contains(got, "--resume") || strings.Contains(got, "--model  ") || strings.Contains(got, "--model --") {
+		t.Errorf("resumed with an empty model:\n%s", got)
+	}
+}
