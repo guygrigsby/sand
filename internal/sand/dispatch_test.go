@@ -24,7 +24,7 @@ func dispatchBox(t *testing.T) (base, worktree, calls string) {
 		}
 	}
 	write(filepath.Join(repo, "tickets", "PLAT-1", "ticket.md"),
-		"---\nkey: PLAT-1\nagent: shedu\ntier: sonnet\nworktree: "+worktree+"\n---\n")
+		"---\nkey: PLAT-1\nagent: shedu\ntier: sonnet\nworktree: "+worktree+"\nbase_commit: abc123\n---\n")
 	write(filepath.Join(repo, "runs", "20261201-100000-aaaaaa", "run.md"),
 		"---\nkind: work\nsession: 11111111-1111-4111-8111-111111111111\nticket: PLAT-1\n---\n")
 	write(filepath.Join(repo, "runs", "20261201-100000-aaaaaa", "end.md"), "---\noutcome: finished\nexit_code: 0\n---\n")
@@ -135,5 +135,71 @@ func TestARunEndingStartsADispatch(t *testing.T) {
 	waitFor(t, marker)
 	if got := read(t, marker); !strings.Contains(got, "box dispatch --remote-dir "+filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(r.RunDir))))) {
 		t.Errorf("dispatch started with %q", got)
+	}
+}
+
+// fakeAuditor stands in for pi, recording its arguments and printing the given report.
+func fakeAuditor(t *testing.T, report string) string {
+	t.Helper()
+	calls := filepath.Join(t.TempDir(), "audit-calls")
+	p := filepath.Join(t.TempDir(), "pi")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> "+calls+"\ncat <<'EOF'\n"+report+"\nEOF\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	saved := auditHarness
+	auditHarness = []string{p}
+	t.Cleanup(func() { auditHarness = saved })
+	return calls
+}
+
+// A finished branch with a PR description is audited by GLM, and its agent's session resumes
+// with the findings, so `up` opens a PR whose findings have been answered.
+func TestDispatchAuditsAFinishedBranchAndResumesItsAgent(t *testing.T) {
+	base, _, calls := dispatchBox(t)
+	tdir := filepath.Join(base, "o", "r", "tickets", "PLAT-1")
+	if err := os.WriteFile(filepath.Join(tdir, "pr-description.md"), []byte("Fixes it.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	auditCalls := fakeAuditor(t, "AUDIT REPORT\n1. leak.go:12 the fd is not closed on error. High.")
+	if err := Dispatch(base, os.Stdout); err != nil {
+		t.Fatal(err)
+	}
+	waitForEnd(t, base, filepath.Join(tdir, "audit-run.md"))
+	if got := read(t, auditCalls); !strings.Contains(got, "--model") || !strings.Contains(got, "git diff") {
+		t.Errorf("the auditor was not given a model and the branch's diff:\n%s", got)
+	}
+	if err := Dispatch(base, os.Stdout); err != nil {
+		t.Fatal(err)
+	}
+	if a := read(t, filepath.Join(tdir, "audit.md")); !strings.Contains(a, "the fd is not closed") {
+		t.Errorf("audit.md:\n%s", a)
+	}
+	waitForEnd(t, base, filepath.Join(tdir, "audit-resumed.md"))
+	if got := read(t, calls); !strings.Contains(got, "--resume 11111111-1111-4111-8111-111111111111") || !strings.Contains(got, "the fd is not closed") {
+		t.Errorf("the agent was not resumed with the findings:\n%s", got)
+	}
+}
+
+// pi exits 0 when it never reached a model, so a report without its first line is a failed
+// audit: recorded, and the agent is not resumed with an error message as findings.
+func TestDispatchRecordsAnAuditThatNeverRanAsFailed(t *testing.T) {
+	base, _, calls := dispatchBox(t)
+	tdir := filepath.Join(base, "o", "r", "tickets", "PLAT-1")
+	if err := os.WriteFile(filepath.Join(tdir, "pr-description.md"), []byte("Fixes it.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fakeAuditor(t, "Use /login to log into a provider")
+	if err := Dispatch(base, os.Stdout); err != nil {
+		t.Fatal(err)
+	}
+	waitForEnd(t, base, filepath.Join(tdir, "audit-run.md"))
+	if err := Dispatch(base, os.Stdout); err != nil {
+		t.Fatal(err)
+	}
+	if a := read(t, filepath.Join(tdir, "audit.md")); !strings.Contains(a, "outcome: failed") {
+		t.Errorf("audit.md:\n%s", a)
+	}
+	if b, _ := os.ReadFile(calls); strings.Contains(string(b), "--resume") {
+		t.Error("resumed the agent with a failed audit")
 	}
 }

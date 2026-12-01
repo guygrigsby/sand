@@ -53,3 +53,26 @@ func TestBoxBinaryMissingIsAWarning(t *testing.T) {
 		t.Errorf("want an error naming the fix, got %v", err)
 	}
 }
+
+// `sand dispatch` installs the box's sand and its audit model, then runs one dispatch there: the
+// way to move tickets that finished before the dispatcher existed.
+func TestDispatchCommandRunsTheBoxsDispatcher(t *testing.T) {
+	base, _ := harness(t)
+	calls := filepath.Join(t.TempDir(), "calls")
+	local := filepath.Join(t.TempDir(), "sand-linux")
+	if err := os.WriteFile(local, []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" > "+calls+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SAND_BOX_BINARY", local)
+	t.Setenv("SAND_AUDIT_MODEL", "some/glm")
+	captureStdout(t)
+	if err := runDispatch(); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, calls); !strings.Contains(got, "box dispatch --remote-dir "+base) {
+		t.Errorf("ran %q", got)
+	}
+	if got := read(t, filepath.Join(base, "audit-model")); got != "some/glm\n" {
+		t.Errorf("audit-model %q", got)
+	}
+}

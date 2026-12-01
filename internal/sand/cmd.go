@@ -66,7 +66,7 @@ func root() *cobra.Command {
 	}
 	c.PersistentFlags().StringVar(&flagHost, "host", "", "sandbox ssh alias or user@host (overrides config)")
 	c.PersistentFlags().StringVar(&flagRemoteDir, "remote-dir", "", "base dir on the sandbox (overrides config)")
-	c.AddCommand(boxCmd(), ciCmd(), cleanupCmd(), commentsCmd(), configCmd(), initCmd(), issueCmd(), newCmd(), prCmd(), shotCmd(),
+	c.AddCommand(boxCmd(), ciCmd(), cleanupCmd(), dispatchCmd(), commentsCmd(), configCmd(), initCmd(), issueCmd(), newCmd(), prCmd(), shotCmd(),
 		signCmd(), skillCmd(), statusCmd(), upCmd())
 	return c
 }
@@ -372,6 +372,9 @@ func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
 				return err
 			}
 			description = withFixes(description, link)
+			if err := checkAudit(cfg, target); err != nil {
+				return err
+			}
 		}
 		fmt.Printf("Title:   %q\n", target.Title)
 		fmt.Printf("Body:\n%s\n", indent(firstLines(string(description), 12), "  | "))
@@ -519,6 +522,18 @@ func ensurePushed(branch string) error {
 	}
 	fmt.Printf("  %s → %s (was %s)\n", ref, short(local), cmp.Or(short(remote), "absent"))
 	return nil
+}
+
+func dispatchCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "dispatch",
+		Short: "Run the box's dispatcher once: help requests and audits for work that is waiting",
+		Long: "Every run ending starts the dispatcher on the box by itself. This installs the box's\n" +
+			"sand and runs it once, which moves tickets that finished before the dispatcher was\n" +
+			"installed, or a step whose cause has been fixed.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error { return runDispatch() },
+	}
 }
 
 func cleanupCmd() *cobra.Command {
@@ -756,6 +771,8 @@ func ensureRemoteSkill(cfg Config, out io.Writer) error {
 	// The dispatcher's binary travels with the skill. Without it agents still run; what is lost
 	// is the help and audit steps between runs, so it warns rather than stops.
 	if err := installBoxBinary(cfg, out); err != nil {
+		warn(err.Error())
+	} else if err := writeAuditModel(cfg); err != nil {
 		warn(err.Error())
 	}
 	if len(got.Absent) == len(harnesses) {

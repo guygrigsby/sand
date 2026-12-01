@@ -20,6 +20,7 @@ type Config struct {
 	Model        string `yaml:"model"`         // model to pass it; empty means the harness's own default
 	BranchPrefix string `yaml:"branch_prefix"` // what `sand new` puts before <key>-<summary>
 	JiraURL      string `yaml:"jira_url"`      // the Jira site a ticket PR's Fixes line links to
+	AuditModel   string `yaml:"audit_model"`   // what pi audits a finished branch with, on the box
 }
 
 const (
@@ -49,6 +50,7 @@ func configDefaults() map[string]string {
 		"model":         "",
 		"branch_prefix": "",
 		"jira_url":      "",
+		"audit_model":   defaultAuditModel,
 	}
 }
 
@@ -159,6 +161,8 @@ var configDoc = map[string]string{
 		"# harness's default.",
 	"branch_prefix": "what `sand new` puts before <key>-<summary>, and what `sand up` reads\n" +
 		"# the ticket key back out of. Required; there is no default.",
+	"audit_model": "the model pi audits every finished ticket branch with on the box, in pi's\n" +
+		"# own spelling: the full id, since pi resolves a short one to a provider it may have no login for.",
 	"jira_url": "the Jira site tickets come from, as in https://<site>.atlassian.net. A ticket's\n" +
 		"# PR ends with `Fixes <jira_url>/browse/<key>`. Required by `sand new` for a Jira key.",
 }

@@ -49,6 +49,39 @@ func boxArch(host string) (string, error) {
 	}
 }
 
+// runDispatch is `sand dispatch`: the box's sand and audit model installed, then one dispatch
+// there. Runs end and dispatch on their own; this moves what finished before the dispatcher was
+// installed, or retries a step after its cause is fixed.
+func runDispatch() error {
+	cfg, err := Resolve(flagHost, flagRemoteDir)
+	if err != nil {
+		return err
+	}
+	if err := installBoxBinary(cfg, os.Stdout); err != nil {
+		return err
+	}
+	if err := writeAuditModel(cfg); err != nil {
+		return err
+	}
+	cmd := boxShell(cfg.Host, `"$HOME"/`+boxBinaryPath+" box dispatch --remote-dir "+remoteQuote(cfg.RemoteDir))
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("dispatching on %s: %w", cfg.Host, err)
+	}
+	return nil
+}
+
+// writeAuditModel puts the configured audit model where the box's dispatcher reads it, since the
+// box holds no config of its own.
+func writeAuditModel(cfg Config) error {
+	cmd := boxShell(cfg.Host, "mkdir -p "+remoteQuote(cfg.RemoteDir)+" && cat > "+remoteQuote(cfg.RemoteDir+"/audit-model"))
+	cmd.Stdin = strings.NewReader(cfg.AuditModel + "\n")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("writing the audit model on %s: %w (%s)", cfg.Host, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
 // installBoxBinary puts this version's Linux build at ~/.sand/bin/sand on the box when the bytes
 // there differ. The byte count is checked on arrival for the reason the skill's is: a dropped
 // connection reaches `cat` as an ordinary end of input, and half a binary would install clean.
