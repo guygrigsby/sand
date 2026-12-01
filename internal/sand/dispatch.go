@@ -341,10 +341,22 @@ func stepHelp(base string, repo Target, dir string, out io.Writer) error {
 	}
 	ticketDir := filepath.Join(base, repo.Owner, repo.Repo, "tickets", key)
 	ticket := readFile(filepath.Join(ticketDir, "ticket.md"))
+	// Every step ends in resuming the ticket's agent, so the requester is checked before any of
+	// them: a response.md written by hand skips the helper, and would otherwise resume another
+	// agent's session, or a withdrawn one, with whatever it says.
+	var notOwn string
+	switch {
+	case ticket == "" || frontMatterValue(ticket, "agent") != from:
+		notOwn = fmt.Sprintf("No help: %s is not the agent on ticket %q.", from, key)
+	case exists(filepath.Join(ticketDir, "withdrawn.md")):
+		notOwn = fmt.Sprintf("No help: ticket %s is withdrawn.", key)
+	}
 
 	switch {
 	case exists(filepath.Join(dir, "resumed.md")):
 		return nil
+	case notOwn != "" && exists(filepath.Join(dir, "response.md")):
+		return writeAtomic(filepath.Join(dir, "resumed.md"), "---\nrun: none\nwhy: "+notOwn+"\n---\n")
 	case exists(filepath.Join(dir, "response.md")):
 		return resumeRequester(base, repo, dir, ticket, key, out)
 	case exists(filepath.Join(dir, "helper.md")):
@@ -365,6 +377,9 @@ func stepHelp(base string, repo Target, dir string, out io.Writer) error {
 		if err := writeAtomic(filepath.Join(dir, "response.md"), "---\nhelper: "+helper+"\noutcome: "+outcome+"\n---\n\n"+answer+"\n"); err != nil {
 			return err
 		}
+		if notOwn != "" { // withdrawn while its helper worked
+			return writeAtomic(filepath.Join(dir, "resumed.md"), "---\nrun: none\nwhy: "+notOwn+"\n---\n")
+		}
 		return resumeRequester(base, repo, dir, ticket, key, out)
 	}
 
@@ -372,8 +387,8 @@ func stepHelp(base string, repo Target, dir string, out io.Writer) error {
 	refuse := func(why string) error {
 		return writeAtomic(filepath.Join(dir, "response.md"), "---\nhelper: none\noutcome: refused\n---\n\n"+why+"\n")
 	}
-	if ticket == "" || frontMatterValue(ticket, "agent") != from {
-		return refuse(fmt.Sprintf("No help: %s is not the agent on ticket %q.", from, key))
+	if notOwn != "" {
+		return refuse(notOwn)
 	}
 	// A question for the operator waits for the run board to write response.md. The step after
 	// that, resuming the requester, is the same as for an agent's answer.

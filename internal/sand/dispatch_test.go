@@ -338,3 +338,27 @@ func TestDispatchWaitsForTheOperatorsAnswerThenResumes(t *testing.T) {
 		t.Errorf("the requester was not resumed with the operator's answer:\n%s", got)
 	}
 }
+
+// An answer resumes the ticket's agent, so the requester is checked before resuming, not only
+// before a helper starts. A response.md written by hand skips that first check, and would
+// otherwise resume another agent's session with whatever it says.
+func TestDispatchResumesOnlyTheTicketsOwnAgent(t *testing.T) {
+	base, _, calls := dispatchBox(t)
+	for name, from := range map[string]string{"forged": "rukh", "withdrawn": "shedu"} {
+		req := helpRequest(t, base, name, "---\nfrom: "+from+"\nto: operator\nticket: PLAT-1\n---\n\nQ?\n")
+		if err := writeAtomic(filepath.Join(req, "response.md"), "---\nhelper: operator\noutcome: answered\n---\n\nDo the thing.\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The second case: shedu is the ticket's agent, but the ticket is withdrawn.
+	tdir := filepath.Join(base, "o", "r", "tickets", "PLAT-1")
+	if err := os.WriteFile(filepath.Join(tdir, "withdrawn.md"), []byte("---\nreason: x\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Dispatch(base, os.Stdout); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(calls); strings.Contains(string(b), "--resume") {
+		t.Errorf("resumed a session for an answer that is not the ticket's agent's:\n%s", b)
+	}
+}
