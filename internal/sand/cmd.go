@@ -363,6 +363,16 @@ func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
 			return err
 		}
 		target.Title, description = draft.Title, draft.Body
+		// The Mac adds the ticket's link, the last thing to touch the body before GitHub, so an
+		// agent cannot leave it out or get it wrong. Before signing: a PR that cannot link its
+		// ticket does not open.
+		if target.Ticket != "" {
+			link, err := ticketLink(cfg, target.Ticket)
+			if err != nil {
+				return err
+			}
+			description = withFixes(description, link)
+		}
 		fmt.Printf("Title:   %q\n", target.Title)
 		fmt.Printf("Body:\n%s\n", indent(firstLines(string(description), 12), "  | "))
 	} else {

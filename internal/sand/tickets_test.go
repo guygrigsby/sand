@@ -133,6 +133,7 @@ func TestUpOpensATicketAsADraftPR(t *testing.T) {
 	base, ghLog := harness(t)
 	box, _, _ := boxWithBranches(t, dir, remote, `[]`)
 	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	t.Setenv("SAND_JIRA_URL", "https://tailscale.atlassian.net/")
 	branch := "kim/PLAT-1-fix-the-leak"
 	wt := filepath.Join(t.TempDir(), "PLAT-1")
 	mustRun(t, box, "git", "worktree", "add", "-b", branch, wt)
@@ -158,6 +159,48 @@ func TestUpOpensATicketAsADraftPR(t *testing.T) {
 	log := read(t, ghLog)
 	if !strings.Contains(log, "--head\n"+branch+"\n") || !strings.Contains(log, "Close the leaked fd") || !strings.Contains(log, "\n--draft\n") {
 		t.Errorf("did not open the ticket as a draft PR:\n%s", log)
+	}
+	if body := read(t, os.Getenv("GH_PR_BODY")); !strings.HasSuffix(body, "\n\nFixes https://tailscale.atlassian.net/browse/PLAT-1\n") {
+		t.Errorf("the PR body does not end with the ticket's Fixes link:\n%q", body)
+	}
+}
+
+// The link is the Mac's to add, so with no Jira site configured the PR does not open, and
+// nothing is signed first.
+func TestUpRefusesATicketPRWithoutAJiraURL(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, ghLog := harness(t)
+	box, _, _ := boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	t.Setenv("SAND_JIRA_URL", "")
+	branch := "kim/PLAT-1-fix-the-leak"
+	wt := filepath.Join(t.TempDir(), "PLAT-1")
+	mustRun(t, box, "git", "worktree", "add", "-b", branch, wt)
+	commit(t, wt, "leak.txt", "fixed\n", "leak: close the fd")
+	tdir := filepath.Join(base, "o", "r", "tickets", "PLAT-1")
+	if err := os.MkdirAll(tdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"pr-title.txt": "Close the leaked fd\n", "pr-description.md": "Closes it.\n"} {
+		if err := os.WriteFile(filepath.Join(tdir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := mustRun(t, wt, "git", "rev-parse", "HEAD")
+	cmd := upCmd()
+	cmd.SetIn(strings.NewReader("y\n"))
+	flagYes = true
+	t.Cleanup(func() { flagYes = false })
+	out := captureStdout(t)
+	_ = runUp(cmd, nil)
+	if printed := out(); !strings.Contains(printed, "jira_url") {
+		t.Errorf("did not say what to set:\n%s", printed)
+	}
+	if strings.Contains(read(t, ghLog), "pr\ncreate") {
+		t.Error("opened a ticket PR with no Fixes link")
+	}
+	if mustRun(t, wt, "git", "rev-parse", "HEAD") != before {
+		t.Error("signed the branch before refusing")
 	}
 }
 

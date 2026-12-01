@@ -171,6 +171,8 @@ opens each as a draft PR. The model and its decisions: `docs/specs/tickets.md`, 
 - **A CSV's tickets are listed and asked about before anything is assigned.** A CSV can come
   from the box's inbox, which any agent there can write, and every ticket becomes an agent's
   prompt. A ticket typed at the prompt is not asked about: the operator just wrote it.
+- **A ticket's PR ends with `Fixes <jira_url>/browse/<key>`**, added by `up` when it opens the PR
+  rather than by the agent (`docs/config.md`).
 - **A key already assigned is skipped**, and so is its agent's name. A ticket is assigned while
   `tickets/<key>/ticket.md` exists without a `withdrawn.md` beside it. Running the same CSV twice
   starts nothing twice.

@@ -145,6 +145,24 @@ func ticketFromBranch(prefix, branch string) (string, bool) {
 	return "", false
 }
 
+// ticketLink is the ticket's page on the configured Jira site.
+func ticketLink(cfg Config, key string) (string, error) {
+	if cfg.JiraURL == "" {
+		return "", fmt.Errorf("no jira_url, so a ticket's PR cannot link its ticket: " +
+			"`sand config set jira_url https://<site>.atlassian.net`")
+	}
+	return strings.TrimRight(cfg.JiraURL, "/") + "/browse/" + key, nil
+}
+
+// withFixes ends a PR body with the ticket's Fixes line, unless the body already has it.
+func withFixes(body []byte, link string) []byte {
+	line := "Fixes " + link
+	if strings.Contains(string(body), line) {
+		return body
+	}
+	return []byte(strings.TrimRight(string(body), "\n") + "\n\n" + line + "\n")
+}
+
 func (t Target) ticketPath(base, key string) string {
 	return path.Join(base, segment(t.Owner), segment(t.Repo), "tickets", segment(key))
 }
@@ -201,6 +219,10 @@ func runNew(args []string, in io.Reader) error {
 		return err
 	}
 	if err := requireBranchPrefix(cfg); err != nil {
+		return err
+	}
+	// Asked now, not when the PR opens an hour of agent work later.
+	if _, err := ticketLink(cfg, "KEY-1"); err != nil {
 		return err
 	}
 	repo, err := currentRepo()
@@ -361,8 +383,8 @@ func workPrompt(t Ticket, agent, branch, dir string) string {
 			"Read %s/ticket.md first: its body is the ticket. Confirm %s is checked out and stop if it "+
 			"is not. Do what the ticket asks: change the code, run the project's own checks, and commit "+
 			"as you go on %s, never another branch. When it is done, write a one-line PR title to "+
-			"%s/pr-title.txt and the PR body as GitHub Markdown to %s/pr-description.md, starting with "+
-			"the line `Jira: %s`. For both, use the voice skill's pr-description register when it is "+
+			"%s/pr-title.txt and the PR body as GitHub Markdown to %s/pr-description.md. Add no Jira or "+
+			"Fixes line: sand ends the body with the ticket's link (%s). For both, use the voice skill's pr-description register when it is "+
 			"there (~/.claude/voice/rules.md, ~/.claude/voice/voice.md). If the ticket cannot be done "+
 			"as written, write no PR description and end by saying why. Do not run sand or gh, or push.",
 		agent, t.Key, branch, dir, branch, branch, dir, dir, t.Key)

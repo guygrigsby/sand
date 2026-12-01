@@ -19,6 +19,7 @@ type Config struct {
 	Harness      string `yaml:"harness"`       // agent CLI pull starts on the box: see harnesses
 	Model        string `yaml:"model"`         // model to pass it; empty means the harness's own default
 	BranchPrefix string `yaml:"branch_prefix"` // what `sand new` puts before <key>-<summary>
+	JiraURL      string `yaml:"jira_url"`      // the Jira site a ticket PR's Fixes line links to
 }
 
 const (
@@ -47,6 +48,7 @@ func configDefaults() map[string]string {
 		"harness":       defaultHarness,
 		"model":         "",
 		"branch_prefix": "",
+		"jira_url":      "",
 	}
 }
 
@@ -157,6 +159,8 @@ var configDoc = map[string]string{
 		"# harness's default.",
 	"branch_prefix": "what `sand new` puts before <key>-<summary>, and what `sand up` reads\n" +
 		"# the ticket key back out of. Required; there is no default.",
+	"jira_url": "the Jira site tickets come from, as in https://<site>.atlassian.net. A ticket's\n" +
+		"# PR ends with `Fixes <jira_url>/browse/<key>`. Required by `sand new`.",
 }
 
 // configField is one settable key: its name in the file and the field behind it.

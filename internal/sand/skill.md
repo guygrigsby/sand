@@ -95,7 +95,8 @@ written in Jira. If you are started on one, your prompt names you and the ticket
 `ticket.md` first, work only in that worktree on that branch, and commit as you go. Other agents
 are working other tickets in other worktrees at the same time; leave them alone. When the ticket
 is done, write one line to `pr-title.txt` and the PR body to `pr-description.md` beside
-`ticket.md`, the body starting with `Jira: <key>`. `sand up` opens it as a draft PR. If the
+`ticket.md`. Add no Jira or Fixes line: `sand up` ends the body with `Fixes <the ticket's Jira
+link>` and opens it as a draft PR. If the
 ticket cannot be done as written, write no PR description and say why.
 
 A branch made by hand as `<prefix>/<n>-<title>` for a GitHub issue keeps its files in

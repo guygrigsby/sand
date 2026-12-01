@@ -226,6 +226,7 @@ which beats the defaults.
 | `harness` | `claude` | agent CLI `pull` starts on the box: `claude` or `pi` |
 | `model` | the harness's own | model to pass it, in that harness's spelling |
 | `branch_prefix` | none, required | what `sand new` puts before `<key>-<summary>` |
+| `jira_url` | none, required by `sand new` | the Jira site, as in `https://<site>.atlassian.net`; a ticket's PR ends with `Fixes <jira_url>/browse/<key>` |
 
 `host` and `branch_prefix` have no defaults: one names one specific machine on your own network, and the other names your branches. If ssh refuses your Mac's local username, put the login user in the Mac's `~/.ssh/config` or in the host itself: `sand config set host ubuntu@<box>`.
 

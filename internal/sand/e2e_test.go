@@ -240,6 +240,7 @@ func harness(t *testing.T) (remoteBase, ghLog string) {
 	// Pinned, because it is required: a test that names a branch must not depend on the config
 	// of whoever is running it. A test about the prefix itself sets its own after this.
 	t.Setenv("SAND_BRANCH_PREFIX", "guy")
+	t.Setenv("SAND_JIRA_URL", "https://tailscale.atlassian.net")
 
 	flagHost = "box"
 	flagRemoteDir = remoteBase
