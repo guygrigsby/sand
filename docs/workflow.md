@@ -316,6 +316,10 @@ A ticket it had to leave is reported once per watch process.
    `CONFLICTING`, it starts a `merge` agent in the worktree, once per PR head (`merge-run.md`).
    When that run finishes with `origin/<base>` in the branch, it runs `sand sign <branch> --yes
    --push`, which signs and pushes and posts nothing. A merge that fails is reported once.
+5. **It posts pulls** (ADR 0006). Every `review`, `ci` or `pull` agent the Mac starts is recorded
+   under `~/.local/state/sand/pulls/`. Once its run finishes, the sweep runs `sand up <n> --yes`,
+   which posts the replies, then drops the record. Before this, `up` refused the branch while the
+   agent held its worktree, and the replies waited for a run of up that nothing prompted.
 
 - **The gate is at intake, and it is recorded on the Mac.** Every ticket `sand new` assigns, from
   the prompt or the dialog, gets a file under `~/.local/state/sand/approved/<owner>/<repo>/<KEY>`.

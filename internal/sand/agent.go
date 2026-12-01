@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -59,6 +60,8 @@ type AgentRun struct {
 	Unit    string // the systemd unit, unique on the box
 	RunDir  string // where run.md, log and end.md live on the box
 	Ticket  string // the Jira key of the assignment the run works, empty for none
+	Repo    string // owner/repo, for the Mac's records
+	PR      int    // the PR a pull works, 0 for none
 	Out     io.Writer
 }
 
@@ -104,6 +107,12 @@ var runScript string
 func startAgent(r AgentRun) error {
 	if err := startRun(r); err != nil {
 		return err
+	}
+	if r.PR > 0 && slices.Contains([]string{"review", "ci", "pull"}, r.Kind) {
+		if err := recordPull(r.Repo, r.PR, path.Base(r.RunDir)); err != nil {
+			warn(fmt.Sprintf("%s#%d's agent started, but the Mac could not record it, so its replies wait "+
+				"for `sand up`: %v", r.Repo, r.PR, err))
+		}
 	}
 	return fmt.Errorf("%w as %s on %s (log: %s/log; to stop it: ssh %s systemctl --user stop %s)",
 		errStarted, r.Unit, r.Host, r.RunDir, r.Host, r.Unit)

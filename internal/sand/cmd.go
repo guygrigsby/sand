@@ -1343,6 +1343,8 @@ func agentRun(cfg Config, target Target, co boxCheckout, kind, prompt string) (A
 		Prompt:  prompt,
 		Kind:    kind,
 		Session: session,
+		Repo:    target.Slug(),
+		PR:      target.Number,
 		Unit:    "sand-" + segment(target.Repo) + "-" + id,
 		RunDir:  path.Join(cfg.RemoteDir, segment(target.Owner), segment(target.Repo), "runs", id),
 		Out:     os.Stdout,

@@ -6,12 +6,9 @@ package sand
 
 import (
 	"cmp"
-	"context"
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"os/exec"
 	"path"
 	"slices"
 	"strings"
@@ -152,17 +149,6 @@ func mergePrompt(key, base, dir string) string {
 // signAndPush signs the commits a box branch adds and pushes it, in the repo's Mac checkout: the
 // sign step of up without the replies. --yes because the ticket was approved.
 var signAndPush = func(dir, branch, base string) error {
-	self, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, self, "sign", branch, "--yes", "--push", "--base", base)
-	cmd.Dir = dir
-	if out, err := cmd.CombinedOutput(); err != nil {
-		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-		return fmt.Errorf("%w\n%s", err, strings.Join(lines[max(0, len(lines)-8):], "\n"))
-	}
-	return nil
+	_, err := runSand(dir, "sign", branch, "--yes", "--push", "--base", base)
+	return err
 }

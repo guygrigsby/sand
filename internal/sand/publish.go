@@ -181,25 +181,35 @@ var askOperator = func(msg string) (bool, error) {
 	return strings.TrimSpace(string(out)) == "Approve", nil
 }
 
-// publishUp runs this sand's up for one ticket in its checkout. --yes because the operator
-// approved this ticket by name, at intake or from Up.
+// publishUp runs this sand's up for one ticket in its checkout and returns the PR it opened.
+// --yes because the operator approved this ticket by name, at intake or from Up.
 var publishUp = func(dir, key string) (string, error) {
+	out, err := runSand(dir, "up", "--ticket", key, "--yes")
+	if err != nil {
+		return "", err
+	}
+	urls := prURLRe.FindAllString(out, -1)
+	if len(urls) == 0 {
+		return "", nil
+	}
+	return "https://" + urls[len(urls)-1], nil
+}
+
+// runSand runs this sand in a Mac checkout and returns what it printed. A failure carries the
+// last lines, which is where sand says why. Twenty minutes covers signing and a slow push.
+func runSand(dir string, args ...string) (string, error) {
 	self, err := os.Executable()
 	if err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, self, "up", "--ticket", key, "--yes")
+	cmd := exec.CommandContext(ctx, self, args...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-		return "", fmt.Errorf("%w\n%s", err, strings.Join(lines[max(0, len(lines)-8):], "\n"))
+		return string(out), fmt.Errorf("%w\n%s", err, strings.Join(lines[max(0, len(lines)-8):], "\n"))
 	}
-	urls := prURLRe.FindAllString(string(out), -1)
-	if len(urls) == 0 {
-		return "", nil
-	}
-	return "https://" + urls[len(urls)-1], nil
+	return string(out), nil
 }

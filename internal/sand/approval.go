@@ -14,16 +14,18 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 )
 
-// approvalPath is the file that records an approval, under $XDG_STATE_HOME or ~/.local/state.
-func approvalPath(repo, key string) (string, error) {
-	owner, name, ok := strings.Cut(repo, "/")
-	if !ok || !repoRe.MatchString(repo) || !ticketKeyRe.MatchString(key) {
-		return "", fmt.Errorf("%s %s is not a repo and a ticket key", repo, key)
+// statePath is a file of the Mac's own record, under $XDG_STATE_HOME or ~/.local/state:
+// sand/<kind>/<owner>/<repo>/<name>. No agent on the box can write there.
+func statePath(kind, repo, name string) (string, error) {
+	owner, rest, ok := strings.Cut(repo, "/")
+	if !ok || !repoRe.MatchString(repo) || !stateNameRe.MatchString(name) {
+		return "", fmt.Errorf("%s %s is not a repo and a name", repo, name)
 	}
 	state := os.Getenv("XDG_STATE_HOME")
 	if state == "" {
@@ -33,7 +35,18 @@ func approvalPath(repo, key string) (string, error) {
 		}
 		state = filepath.Join(home, ".local", "state")
 	}
-	return filepath.Join(state, "sand", "approved", owner, name, key), nil
+	return filepath.Join(state, "sand", kind, owner, rest, name), nil
+}
+
+// stateNameRe is a ticket key or a PR number: what names one record.
+var stateNameRe = regexp.MustCompile(`\A[A-Za-z0-9][A-Za-z0-9-]{0,63}\z`)
+
+// approvalPath is the file that records an approval.
+func approvalPath(repo, key string) (string, error) {
+	if !ticketKeyRe.MatchString(key) {
+		return "", fmt.Errorf("%q is not a ticket key", key)
+	}
+	return statePath("approved", repo, key)
 }
 
 // approve records the operator's approval of a ticket.
@@ -121,13 +134,15 @@ func publishApproved(cfg Config, slug string, show func(title, msg string) error
 }
 
 // sweep is all watch does on its own: merged tickets cleaned, waiting uploads taken, then each
-// approved ticket that is ready published, and each whose PR conflicts with its base merged. It runs on connecting, after events and on a clock.
+// approved ticket that is ready published, each whose PR conflicts with its base merged, and
+// each pull whose agent finished posted. It runs on connecting, after events and on a clock.
 func sweep(cfg Config, seen map[string]bool, n *notices, log io.Writer) {
 	sweepMerged(cfg, seen, n.show, log)
 	takeUploads(cfg, log)
 	for _, slug := range checkoutRepos(cfg) {
 		publishApproved(cfg, slug, n.show, log)
 		mergeConflicts(cfg, slug, n.show, log)
+		postPulls(cfg, slug, n.show, log)
 	}
 }
 
