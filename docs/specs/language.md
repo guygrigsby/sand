@@ -8,8 +8,8 @@
 | Ticket key | The Jira key, `PLAT-123`, or a bare number for a one-off task from the run board, `10000`. Names the ticket's directory and its branch. | Sand |
 | Task | A ticket with no Jira issue, written on the run board and keyed by a number from its counter. Its branch is `<prefix>/task-<n>-<summary>`, and its PR has no Fixes line. | Sand |
 | Assignment | One ticket that one agent works, in one worktree on one branch, until it is withdrawn. | Sand |
-| Agent | A named worker from the roster, a creature of Daevabad (`marid`, `djinn`, `rukh`), bound to one tier. It outlives its assignments. The name is how the operator, the orchestrator and other agents address it. | Sand |
-| Roster | The twelve agents, four per tier. A fixed list in sand. | Sand |
+| Agent | A named worker from the roster, a creature of Daevabad (`marid`, `sobek`, `rukh`), bound to one tier. It outlives its assignments. The name is how the operator, the orchestrator and other agents address it. | Sand |
+| Roster | The twelve agents, four per tier. A fixed list in sand. No agent is called djinn: in Daevabad every marid, ifrit and daeva is a djinn, so the name read as a category, and the river marid sobek took its place. | Sand |
 | Tier | The Claude model an agent runs: `opus`, `sonnet` or `haiku`, each an alias for that model's latest release. | Sand |
 | Triage | The Haiku pass at intake that proposes a ticket's tier, with a one-line reason. | Sand |
 | Help request | One agent's question to another agent, or to a tier, as `help/<id>/request.md`. | Sand |

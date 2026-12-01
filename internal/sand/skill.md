@@ -128,7 +128,7 @@ roster is twelve agents, each bound to a model tier:
 | Tier | Agents |
 |---|---|
 | opus | marid, ifrit, daeva, peri |
-| sonnet | djinn, shedu, simurgh, zahhak |
+| sonnet | sobek, shedu, simurgh, zahhak |
 | haiku | rukh, karkadann, ghoul, nasnas |
 
 You can also ask the operator, the person who runs sand, with `to: operator`. Ask them for any

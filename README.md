@@ -101,7 +101,7 @@ Give Jira tickets to agents from the Mac:
 Before you are asked, a quick Haiku pass proposes each ticket's model (`opus`, `sonnet` or
 `haiku`) with a reason; answer `y <key>=<tier>` to change one. Each ticket gets a worktree on the box at `~/projects/<repo>-worktrees/<key>`, a branch
 `<you>/<key>-<summary>`, a `tickets/<key>/ticket.md` and an agent named after one of the
-creatures of Daevabad (djinn, ifrit, marid). A CSV lists its tickets and asks before
+creatures of Daevabad (marid, ifrit, sobek). A CSV lists its tickets and asks before
 anything starts. Every agent starts at once and keeps going if you close the session. When one finishes
 it writes a PR description, its audit and peer review run, and then, with `sand watch` running,
 its draft PR opens on its own. Without watch, `sand up` opens it. A key already assigned is

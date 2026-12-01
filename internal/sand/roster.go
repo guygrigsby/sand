@@ -42,7 +42,7 @@ type rosterAgent struct {
 // a unit name, a prompt and a path.
 var roster = []rosterAgent{
 	{"marid", tierOpus}, {"ifrit", tierOpus}, {"daeva", tierOpus}, {"peri", tierOpus},
-	{"djinn", tierSonnet}, {"shedu", tierSonnet}, {"simurgh", tierSonnet}, {"zahhak", tierSonnet},
+	{"sobek", tierSonnet}, {"shedu", tierSonnet}, {"simurgh", tierSonnet}, {"zahhak", tierSonnet},
 	{"rukh", tierHaiku}, {"karkadann", tierHaiku}, {"ghoul", tierHaiku}, {"nasnas", tierHaiku},
 }
 

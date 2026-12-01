@@ -78,7 +78,7 @@ func TestNewAssignsEveryTicketAndStartsTheirAgentsAtOnce(t *testing.T) {
 	if err := os.MkdirAll(live, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(live, "ticket.md"), []byte("---\nkey: PLAT-9\nagent: djinn\n---\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(live, "ticket.md"), []byte("---\nkey: PLAT-9\nagent: sobek\n---\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// A withdrawn ticket keeps its name: it stays on the board and can be reinstated, and two
@@ -140,7 +140,7 @@ echo "Jira: body" > "$d/pr-description.md"
 	if mustRun(t, box, "git", "branch", "--show-current") != "feature" {
 		t.Error("new moved the box's primary checkout")
 	}
-	for _, w := range []string{"nothing  PLAT-9: already assigned to djinn", "started  simurgh PLAT-1", "started  zahhak PLAT-2"} {
+	for _, w := range []string{"nothing  PLAT-9: already assigned to sobek", "started  simurgh PLAT-1", "started  zahhak PLAT-2"} {
 		if !strings.Contains(printed, w) {
 			t.Errorf("output missing %q:\n%s", w, printed)
 		}
