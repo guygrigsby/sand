@@ -647,6 +647,13 @@ func auditDone(t *testing.T, base, key string) {
 		filepath.Join(audit, "end.md"):          "---\noutcome: finished\n---\n",
 		filepath.Join(run, "run.md"):            "---\nkind: resume\nticket: " + key + "\n---\n",
 		filepath.Join(run, "end.md"):            "---\noutcome: finished\n---\n",
+		// The peer review after it, answered too.
+		filepath.Join(tdir, "peer-review.md"):                                     "---\noutcome: done\nrun: 20261201-130000-dddddd\n---\n\nNo findings.\n",
+		filepath.Join(tdir, "peer-review-resumed.md"):                             "---\nrun: 20261201-140000-eeeeee\n---\n",
+		filepath.Join(base, "o", "r", "runs", "20261201-130000-dddddd", "run.md"): "---\nkind: peer-review\nticket: " + key + "\n---\n",
+		filepath.Join(base, "o", "r", "runs", "20261201-130000-dddddd", "log"):    `{"type":"result","result":"PEER REVIEW\nNo findings."}` + "\n",
+		filepath.Join(base, "o", "r", "runs", "20261201-140000-eeeeee", "run.md"): "---\nkind: resume\nticket: " + key + "\n---\n",
+		filepath.Join(base, "o", "r", "runs", "20261201-140000-eeeeee", "end.md"): "---\noutcome: finished\n---\n",
 	} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)

@@ -38,7 +38,10 @@ and its threads. The GLM pass over a branch is an audit, and picking a ticket's 
 4. **Every finished branch is audited by GLM-5.3 through `pi`.** The audit writes
    `tickets/<key>/audit.md`, and the work agent resumes to fix or answer each finding. `sand up`
    opens the PR after that.
-5. **Every step is triggered by a run ending.** A help request, an answer, a finished branch and
+5. **An Opus peer review follows the audit** (added 2026-12-01). It reads the branch after the
+   audit's findings are answered, as a teammate reviews a PR, read-only, and its findings resume
+   the agent the same way. `sand up` waits for both.
+6. **Every step is triggered by a run ending.** A help request, an answer, a finished branch and
    an audit each end a run. So the unit's ExecStopPost starts the dispatcher on the box, with no
    watcher and no clock. It works while the Mac sleeps, which is why the dispatcher is on the box.
 

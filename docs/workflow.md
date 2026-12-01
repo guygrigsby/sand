@@ -256,7 +256,19 @@ each step, so a second dispatch over the same files does nothing:
 - **A request that arrives while the requester still runs waits.** The helper cannot take the lock,
   so the step is left for the dispatch that the requester's own end starts.
 
-## The audit: GLM-5.3 over every finished branch
+## The checks: GLM-5.3's audit, then an Opus peer review
+
+Every finished branch gets two read-only passes before its PR opens, one after the other: GLM-5.3
+audits it for bugs and security, then an Opus peer reviewer reads it the way a teammate reads a
+PR, for scope, design, naming, tests and anything missing. Each pass's findings resume the
+branch's agent, which fixes or answers them, and the next pass starts only once that answer has
+finished, so the peer review reads the branch the audit changed. Both read the diff the
+dispatcher prepared. The peer reviewer has the helper's read tools and no shell, and both are one
+`branchCheck` table entry in `dispatch.go`. Guy asked for a regular review on top of GLM's. Its
+files are `peer-review-run.md`, `peer-review.md` and `peer-review-resumed.md`, and `up` waits for
+both. Every pass's prompt also ends with `go fix ./...` in a Go repo.
+
+### The audit
 
 A ticket's branch is finished when its agent writes a PR description. The next dispatch starts an
 audit: `pi` at `audit_model` (GLM-5.3 by default), in the worktree under its lock, reading

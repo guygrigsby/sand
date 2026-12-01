@@ -1,6 +1,7 @@
 package sand
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -385,5 +386,68 @@ func TestResumeWithNoTierPassesNoEmptyModel(t *testing.T) {
 	got := read(t, calls)
 	if !strings.Contains(got, "--resume") || strings.Contains(got, "--model  ") || strings.Contains(got, "--model --") {
 		t.Errorf("resumed with an empty model:\n%s", got)
+	}
+}
+
+// fakePeerReviewer stands in for the Claude reviewer: a stream-json result with its report.
+func fakePeerReviewer(t *testing.T, report string) string {
+	t.Helper()
+	calls := filepath.Join(t.TempDir(), "review-calls")
+	p := filepath.Join(t.TempDir(), "claude")
+	body, _ := json.Marshal(map[string]string{"type": "result", "result": report})
+	if err := os.WriteFile(p, []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> "+calls+"\ncat <<'EOF'\n"+string(body)+"\nEOF\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	saved := peerReviewHarness
+	peerReviewHarness = []string{p}
+	t.Cleanup(func() { peerReviewHarness = saved })
+	return calls
+}
+
+// After the audit has been answered, an Opus peer review reads the branch as a teammate would,
+// read-only, and the agent resumes with its findings too.
+func TestDispatchPeerReviewsAfterTheAuditIsAnswered(t *testing.T) {
+	base, worktree, calls := dispatchBox(t)
+	tdir := finishedTicket(t, base, worktree)
+	fakeAuditor(t, "AUDIT REPORT\nNo findings.")
+	reviewCalls := fakePeerReviewer(t, "PEER REVIEW\n1. a.txt:2 name the fix. Low.")
+	step := func(marker string) {
+		t.Helper()
+		if err := Dispatch(base, os.Stdout); err != nil {
+			t.Fatal(err)
+		}
+		waitForEnd(t, base, filepath.Join(tdir, marker))
+	}
+	step("audit-run.md")
+	step("audit-resumed.md")
+	if _, err := os.Stat(filepath.Join(tdir, "peer-review-run.md")); err == nil {
+		t.Fatal("peer review started before the audit's answer ended")
+	}
+	step("peer-review-run.md")
+	got := read(t, reviewCalls)
+	for _, want := range []string{"--model opus", "--allowedTools " + helperTools, "diff.patch"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the peer reviewer was not started with %q:\n%s", want, got)
+		}
+	}
+	step("peer-review-resumed.md")
+	if r := read(t, filepath.Join(tdir, "peer-review.md")); !strings.Contains(r, "name the fix") {
+		t.Errorf("peer-review.md:\n%s", r)
+	}
+	if got := read(t, calls); strings.Count(got, "--resume") != 2 || !strings.Contains(got, "name the fix") {
+		t.Errorf("the agent was not resumed with the peer review:\n%s", got)
+	}
+}
+
+// Every pass in a Go repo ends with go fix, so the code each one leaves is current.
+func TestEveryPassAsksForGoFix(t *testing.T) {
+	tk, _ := ParseTicket("PLAT-1", "x", "", "paste")
+	for name, prompt := range map[string]string{
+		"work":   workPrompt(tk, "shedu", "kim/PLAT-1-x", "/t"),
+		"answer": answerPrompt(branchChecks[0], "PLAT-1", "findings", "/t/pr-description.md"),
+	} {
+		if !strings.Contains(prompt, "go fix ./...") {
+			t.Errorf("the %s prompt does not ask for go fix", name)
+		}
 	}
 }

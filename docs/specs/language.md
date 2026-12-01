@@ -14,7 +14,9 @@
 | Triage | The Haiku pass at intake that proposes a ticket's tier, with a one-line reason. | Sand |
 | Help request | One agent's question to another agent, or to a tier, as `help/<id>/request.md`. | Sand |
 | Helper | The agent answering a help request, read-only, in the requester's worktree. | Sand |
-| Audit | The GLM-5.3 pass over a finished branch, written to `tickets/<key>/audit.md`. | Sand |
+| Audit | The GLM-5.3 pass over a finished branch for bugs and security, written to `tickets/<key>/audit.md`. | Sand |
+| Peer review | The Opus pass over a finished branch after its audit is answered, the way a teammate reads a PR, written to `tickets/<key>/peer-review.md`. | Sand |
+| Branch check | An audit or a peer review: a read-only pass whose findings the branch's agent answers before the PR opens. | Sand |
 | Run | One harness process the box supervises for an assignment: the first work, a review round, a CI round or a description. | Sand |
 | Run end | The fact that a run stopped, and how: finished, failed, stopped or lost. | Sand |
 | Harness | The agent CLI a run starts: `claude` or `pi`. | Sand |

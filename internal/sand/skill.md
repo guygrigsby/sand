@@ -98,9 +98,11 @@ written in Jira. If you are started on one, your prompt names you and the ticket
 `ticket.md` first, work only in that worktree on that branch, and commit as you go. Other agents
 are working other tickets in other worktrees at the same time; leave them alone. When the ticket
 is done, write one line to `pr-title.txt` and the PR body to `pr-description.md` beside
-`ticket.md`. Writing the description is what says you are done: GLM-5.3 then audits your branch,
-and your session resumes with its findings. Fix each with a commit and a test that fails first, or
-say why not, and add a short paragraph to `pr-description.md` saying what the audit found. Add no Jira or Fixes line: `sand up` ends the body with `Fixes <the ticket's Jira
+`ticket.md`. Writing the description is what says you are done. GLM-5.3 then audits your branch
+and your session resumes with its findings; after that, an Opus peer reviewer reads it the way a
+teammate would, and your session resumes with those. For each finding, fix it with a commit and a
+test that fails first, or say why not, and add a short paragraph to `pr-description.md` saying
+what was found. In a Go repo, end every pass with `go fix ./...` and commit what it rewrites. Add no Jira or Fixes line: `sand up` ends the body with `Fixes <the ticket's Jira
 link>` and opens it as a draft PR. If the
 ticket cannot be done as written, write no PR description and say why.
 

@@ -449,8 +449,8 @@ func workPrompt(t Ticket, agent, branch, dir string) string {
 			"as written, write no PR description and end by saying why. If you are stuck, or need a decision "+
 			"only the operator can make, ask through the sand skill's help section, in %s, rather than "+
 			"ending with a question nobody will read. "+
-			"Do not run sand or gh, or push.",
-		agent, t.Key, branch, dir, branch, branch, dir, dir, t.Key, path.Join(path.Dir(path.Dir(dir)), "help"))
+			"%s Do not run sand or gh, or push.",
+		agent, t.Key, branch, dir, branch, branch, dir, dir, t.Key, path.Join(path.Dir(path.Dir(dir)), "help"), goFixPass)
 }
 
 // inboxName is the shape of a file the run board leaves in the inbox. The name reaches ssh
@@ -605,63 +605,80 @@ func moveInbox(cfg Config, inbox, f, to, why string) {
 	}
 }
 
-// checkAudit is the gate before a ticket's PR opens: GLM's audit has run, and the agent's session
-// that took its findings in has ended. The marker files are the audited agent's to write, so the
-// gate also checks what a dispatched audit leaves: an audit run on record for this ticket whose
-// log holds a report, and a resume run for it that has ended. That stops a careless or lazy
-// forgery. It is not a boundary: everything on the box runs as one user, which could write the
-// runs too (docs/workflow.md).
+// checkAudit is the gate before a ticket's PR opens: every branch check has run, GLM's audit and
+// then the peer review, and the agent's session that took each one's findings in has finished. The
+// marker files are the agent's to write, so the gate also checks what a dispatched check leaves:
+// a run of that kind on record for this ticket whose log holds a report, and a resume run for it
+// that finished. That stops a careless or lazy forgery. It is not a boundary: everything on the box
+// runs as one user, which could write the runs too (docs/workflow.md).
 func checkAudit(cfg Config, target Target) error {
 	dir := target.ticketPath(cfg.RemoteDir, target.Ticket)
 	runs := remoteQuote(path.Join(cfg.RemoteDir, segment(target.Owner), segment(target.Repo), "runs"))
 	ticket := shellQuote("ticket: " + target.Ticket)
 	id := `[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]`
-	remote := "cd " + remoteQuote(dir) + " 2>/dev/null || exit 0; " +
+	// check prints where one branch check stands and returns 1, or returns 0 when it is answered.
+	check := `check() { n=$1 h=$2; ` +
+		`[ -e "$n.md" ] || { echo "none $n"; return 1; }; ` +
+		`if grep -q '^outcome: failed' "$n.md"; then echo "failed $n"; cat "$n.md"; return 1; fi; ` +
+		`a=$(fm run "$n.md"); case $a in ` + id + `) ;; *) echo "forged $n"; return 1 ;; esac; ` +
+		`grep -qx "kind: $n" ` + runs + `/"$a"/run.md && grep -qxF ` + ticket + ` ` + runs + `/"$a"/run.md && ` +
+		`grep -qF "$h" ` + runs + `/"$a"/log || { echo "forged $n"; return 1; }; ` +
+		`r=$(fm run "$n-resumed.md" 2>/dev/null); ` +
+		`case $r in "") echo "answering $n"; return 1 ;; none) return 0 ;; ` + id + `) ;; *) echo "forged $n"; return 1 ;; esac; ` +
+		`grep -q '^kind: resume$' ` + runs + `/"$r"/run.md && grep -qxF ` + ticket + ` ` + runs + `/"$r"/run.md || { echo "forged $n"; return 1; }; ` +
+		`[ -e ` + runs + `/"$r"/end.md ] || { echo "answering $n"; return 1; }; ` +
+		`o=$(fm outcome ` + runs + `/"$r"/end.md); [ "$o" = finished ] || { echo "resume-failed $n $o $r"; return 1; }; return 0; }; `
+	var remote strings.Builder
+	remote.WriteString("cd " + remoteQuote(dir) + " 2>/dev/null || exit 0; " +
 		`if [ -e dispatch-error.md ]; then echo error; cat dispatch-error.md; exit 0; fi; ` +
-		`if [ ! -e audit.md ]; then echo none; exit 0; fi; ` +
-		`if grep -q '^outcome: failed' audit.md; then echo failed; cat audit.md; exit 0; fi; ` +
-		`fm() { sed -n "2,/^---$/s/^$1: //p" "$2"; }; ` +
-		`a=$(fm run audit.md); case $a in ` + id + `) ;; *) echo forged; exit 0 ;; esac; ` +
-		`grep -q '^kind: audit$' ` + runs + `/"$a"/run.md && grep -qxF ` + ticket + ` ` + runs + `/"$a"/run.md && ` +
-		`grep -q 'AUDIT REPORT' ` + runs + `/"$a"/log || { echo forged; exit 0; }; ` +
-		`r=$(fm run audit-resumed.md 2>/dev/null); ` +
-		`case $r in "") echo answering; exit 0 ;; none) echo done; exit 0 ;; ` + id + `) ;; *) echo forged; exit 0 ;; esac; ` +
-		`grep -q '^kind: resume$' ` + runs + `/"$r"/run.md && grep -qxF ` + ticket + ` ` + runs + `/"$r"/run.md || { echo forged; exit 0; }; ` +
-		`if [ ! -e ` + runs + `/"$r"/end.md ]; then echo answering; exit 0; fi; ` +
-		`o=$(fm outcome ` + runs + `/"$r"/end.md); if [ "$o" = finished ]; then echo done; else echo "resume-failed $o $r"; fi`
-	out, err := boxShell(cfg.Host, remote).Output()
-	if err != nil {
-		return fmt.Errorf("reading %s's audit on %s: %w", target.Ticket, cfg.Host, err)
+		`fm() { sed -n "2,/^---$/s/^$1: //p" "$2"; }; ` + check)
+	for _, c := range branchChecks {
+		remote.WriteString("check " + shellQuote(c.name) + " " + shellQuote(c.head) + " || exit 0; ")
 	}
-	state, rest, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
-	switch state {
+	remote.WriteString("echo done")
+	out, err := boxShell(cfg.Host, remote.String()).Output()
+	if err != nil {
+		return fmt.Errorf("reading %s's checks on %s: %w", target.Ticket, cfg.Host, err)
+	}
+	line, rest, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	f := strings.Fields(line)
+	if len(f) == 0 {
+		return fmt.Errorf("%s's checks could not be read on %s", target.Ticket, cfg.Host)
+	}
+	label := "audit"
+	for _, c := range branchChecks {
+		if len(f) > 1 && f[1] == c.name {
+			label = c.label
+		}
+	}
+	switch f[0] {
 	case "done":
 		return nil
-	case "failed":
-		return fmt.Errorf("%s's audit failed, so its PR does not open:\n%s", target.Ticket, indent(frontMatterBody(rest), "  "))
 	case "error":
 		return fmt.Errorf("the box's dispatcher cannot take %s's next step, so its PR does not open:\n%s",
 			target.Ticket, indent(frontMatterBody(rest), "  "))
+	case "failed":
+		return fmt.Errorf("%s's %s failed, so its PR does not open:\n%s", target.Ticket, label, indent(frontMatterBody(rest), "  "))
 	case "forged":
-		return fmt.Errorf("%s's audit markers do not match an audit the dispatcher ran, so its PR does not open. "+
-			"Delete audit-run.md, audit.md and audit-resumed.md in %s:%s, then `sand dispatch` audits it again",
-			target.Ticket, cfg.Host, dir)
+		return fmt.Errorf("%s's %s markers do not match a run the dispatcher made, so its PR does not open. "+
+			"Delete its *-run.md, .md and -resumed.md in %s:%s, then `sand dispatch` runs it again",
+			target.Ticket, label, cfg.Host, dir)
 	case "answering":
-		return fmt.Errorf("%w: its agent is still answering its audit", errNothingToDo)
+		return fmt.Errorf("%w: its agent is still answering its %s", errNothingToDo, label)
+	case "resume-failed":
+		if len(f) == 4 {
+			return fmt.Errorf("%s's agent did not answer its %s: its resume run %s ended %s (log: %s:%s/%s/log). "+
+				"Once the cause is fixed, Retry on the run board, or delete %s-resumed.md in %s:%s and `sand dispatch`",
+				target.Ticket, label, f[3], f[2], cfg.Host,
+				path.Join(cfg.RemoteDir, segment(target.Owner), segment(target.Repo), "runs"), f[3], f[1], cfg.Host, dir)
+		}
 	}
-	// A resume that failed answered nothing. It is not retried by itself, since each resume reloads
-	// the agent's whole session and a persistent error would spend that again on every dispatch.
-	if f := strings.Fields(state); len(f) == 3 && f[0] == "resume-failed" {
-		return fmt.Errorf("%s's agent did not answer its audit: its resume run %s ended %s (log: %s:%s/%s/log). "+
-			"Once the cause is fixed, delete audit-resumed.md in %s:%s and `sand dispatch` resumes it again",
-			target.Ticket, f[2], f[1], cfg.Host, path.Join(cfg.RemoteDir, segment(target.Owner), segment(target.Repo), "runs"), f[2], cfg.Host, dir)
-	}
-	// No audit, and its agent's run has ended, so no run is left to start one: start it here.
+	// No such check yet, and nothing running will start it: start it here.
 	if _, err := installBoxBinary(cfg, os.Stdout); err == nil {
 		_ = writeAuditModel(cfg)
 		if err := kickDispatch(cfg); err == nil {
-			return fmt.Errorf("%w: started its audit; `sand up` opens the PR once its agent has answered it", errNothingToDo)
+			return fmt.Errorf("%w: started its %s; `sand up` opens the PR once its agent has answered it", errNothingToDo, label)
 		}
 	}
-	return fmt.Errorf("%w: waiting for its audit, and the box's dispatcher would not start; `sand dispatch` says why", errNothingToDo)
+	return fmt.Errorf("%w: waiting for its %s, and the box's dispatcher would not start; `sand dispatch` says why", errNothingToDo, label)
 }
