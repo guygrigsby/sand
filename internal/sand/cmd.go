@@ -375,6 +375,9 @@ func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
 				return err
 			}
 			description = withFixes(description, link)
+			if err := checkPublishable(cfg, target, branch); err != nil {
+				return err
+			}
 			if err := checkAudit(cfg, target); err != nil {
 				return err
 			}
@@ -447,6 +450,12 @@ func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
 		if flagDryRun {
 			fmt.Printf("  dry run: would open a PR for %s from %s\n", target.Title, branch)
 			return nil
+		}
+		// Asked again: signing takes minutes, and a withdrawal in them is still a withdrawal.
+		if target.Ticket != "" {
+			if err := checkPublishable(cfg, target, branch); err != nil {
+				return err
+			}
 		}
 		if target, err = createPullRequest(target, description); err != nil {
 			return err
@@ -1943,4 +1952,34 @@ func recordPublication(cfg Config, target Target, branch string) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		warn(fmt.Sprintf("%s's PR is open, but its published.md was not written on %s: %v (%s)", key, cfg.Host, err, strings.TrimSpace(string(out))))
 	}
+}
+
+// checkPublishable refuses to open a ticket's PR when the ticket is withdrawn or merged, or when
+// its branch has a PR the operator closed without merging. Closing one is the operator saying
+// no, and reopening it on GitHub is how they take that back.
+func checkPublishable(cfg Config, target Target, branch string) error {
+	td := remoteQuote(target.ticketPath(cfg.RemoteDir, target.Ticket))
+	out, err := boxShell(cfg.Host, "for f in withdrawn merged; do [ -e "+td+"/$f.md ] && echo $f; done; true").Output()
+	if err != nil {
+		return fmt.Errorf("reading %s on %s: %w", target.Ticket, cfg.Host, err)
+	}
+	if state := strings.TrimSpace(string(out)); state != "" {
+		return fmt.Errorf("%w: %s is %s", errNothingToDo, target.Ticket, strings.Fields(state)[0])
+	}
+	var closed []struct {
+		Number      int    `json:"number"`
+		HeadRefName string `json:"headRefName"`
+		MergedAt    string `json:"mergedAt"`
+	}
+	if err := ghJSON(&closed, "pr", "list", "-R", target.Slug(), "--head", branch, "--state", "closed",
+		"--json", "number,headRefName,mergedAt"); err != nil {
+		return fmt.Errorf("asking GitHub for %s's closed PRs: %w", branch, err)
+	}
+	for _, pr := range closed {
+		if pr.HeadRefName == branch && pr.MergedAt == "" {
+			return fmt.Errorf("%w: #%d on %s was closed without merging; reopen it on GitHub to publish again",
+				errNothingToDo, pr.Number, branch)
+		}
+	}
+	return nil
 }

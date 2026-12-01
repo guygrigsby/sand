@@ -103,3 +103,21 @@ func TestSweepTakesUploadsOnlyWhenOneWaits(t *testing.T) {
 		t.Errorf("ran intake %d times for one upload", runs)
 	}
 }
+
+// The sweep does not reopen a PR the operator closed: it records why on the box, once, and asks
+// no more.
+func TestTheSweepLeavesAClosedPRClosed(t *testing.T) {
+	base, _ := harness(t)
+	cfg := Config{Host: "box", RemoteDir: base, Checkouts: "o/r=/mac/r"}
+	tdir := readyTicket(t, base, "PLAT-7", "guy/PLAT-7-fix")
+	approve("o/r", "PLAT-7")
+	t.Setenv("GH_PR_LIST", writeTemp(t, `[]`))
+	t.Setenv("GH_PR_CLOSED", writeTemp(t, `[{"number":44,"headRefName":"guy/PLAT-7-fix","mergedAt":null}]`))
+	saved := publishUp
+	publishUp = func(string, string) (string, error) { t.Error("reopened a closed PR"); return "", nil }
+	t.Cleanup(func() { publishUp = saved })
+	publishApproved(cfg, "o/r", func(string, string) error { return nil }, &strings.Builder{})
+	if got := read(t, filepath.Join(tdir, "publish.md")); !strings.Contains(got, "outcome: closed") || !strings.Contains(got, "#44") {
+		t.Errorf("publish.md: %q", got)
+	}
+}

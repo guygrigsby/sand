@@ -863,3 +863,56 @@ func TestNewFromInboxAsksInADialog(t *testing.T) {
 		t.Errorf("declined in the dialog, the file was not rejected: %q", got)
 	}
 }
+
+// upForTicket is TestUpOpensATicketAsADraftPR's box: PLAT-1 finished and answered on a signed-off
+// branch, ready to open. It returns the ticket's directory and the branch.
+func upForTicket(t *testing.T) (tdir, branch string, ghLog string) {
+	t.Helper()
+	dir, remote := signRepo(t)
+	base, ghLog := harness(t)
+	box, _, _ := boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	branch = "kim/PLAT-1-fix-the-leak"
+	wt := filepath.Join(t.TempDir(), "PLAT-1")
+	mustRun(t, box, "git", "worktree", "add", "-b", branch, wt)
+	commit(t, wt, "leak.txt", "fixed\n", "leak: close the fd")
+	mustRun(t, dir, "git", "config", "url."+wt+".insteadOf", "box:"+wt)
+	tdir = filepath.Join(base, "o", "r", "tickets", "PLAT-1")
+	os.MkdirAll(tdir, 0o755)
+	auditDone(t, base, "PLAT-1")
+	os.WriteFile(filepath.Join(tdir, "pr-title.txt"), []byte("Close the leaked fd\n"), 0o644)
+	os.WriteFile(filepath.Join(tdir, "pr-description.md"), []byte("Closes it.\n"), 0o644)
+	return tdir, branch, ghLog
+}
+
+// A withdrawn ticket opens no PR, however up was asked: by hand over every box branch, by the
+// sweep, or by Up. APT-549 got #3444 nine seconds after its withdrawal and #3445 five minutes
+// later, because nothing looked at withdrawn.md when the PR was about to open.
+func TestUpOpensNoPRForAWithdrawnTicket(t *testing.T) {
+	tdir, _, ghLog := upForTicket(t)
+	os.WriteFile(filepath.Join(tdir, "withdrawn.md"), []byte("---\nreason: not now\n---\n"), 0o644)
+	flagYes = true
+	t.Cleanup(func() { flagYes = false })
+	captureStdout(t)
+	runUp(upCmd(), nil)
+	if strings.Contains(read(t, ghLog), "pr\ncreate") {
+		t.Errorf("opened a PR for a withdrawn ticket:\n%s", read(t, ghLog))
+	}
+}
+
+// A PR closed by hand is the operator saying no: the branch gets no new PR until it is
+// reopened on GitHub, or every up reopened what the operator closed.
+func TestUpDoesNotReopenAClosedTicketPR(t *testing.T) {
+	_, branch, ghLog := upForTicket(t)
+	t.Setenv("GH_PR_CLOSED", writeTemp(t, `[{"number":44,"headRefName":"`+branch+`","mergedAt":null}]`))
+	flagYes = true
+	t.Cleanup(func() { flagYes = false })
+	out := captureStdout(t)
+	runUp(upCmd(), nil)
+	if strings.Contains(read(t, ghLog), "pr\ncreate") {
+		t.Errorf("opened a new PR over #44, which was closed by hand:\n%s", read(t, ghLog))
+	}
+	if printed := out(); !strings.Contains(printed, "#44") {
+		t.Errorf("did not say why:\n%s", printed)
+	}
+}

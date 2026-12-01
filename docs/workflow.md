@@ -334,6 +334,12 @@ A ticket it had to leave is reported once per watch process.
   the code before it publishes, and the PR is a draft. A dialog at publish was tried first: a
   GLM-5.3 review found Approve did more than it said. On a ticket with an open PR it also posted
   box-drafted replies, and the title it showed could change before the PR opened.
+- **A withdrawn ticket, or a PR closed by hand, opens nothing.** `up` checks both before signing
+  and again just before `gh pr create`, so the sweep, Up and a hand-run `up` over every branch all
+  obey it. APT-549 got #3444 nine seconds after its withdrawal, from a sweep that had read the box
+  just before, and #3445 five minutes later from `up` over every box branch. A closed, unmerged PR
+  on the branch is the operator saying no; reopening it on GitHub takes that back. The sweep
+  writes `publish.md` with `outcome: closed` and stops asking.
 - **The automatic path only opens PRs.** A branch with an open PR is left to `sand up` by hand,
   the command that posts replies.
 - **A publish that failed is not retried on its own.** A missing `jira_url` would otherwise fail

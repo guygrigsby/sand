@@ -8,6 +8,7 @@ package sand
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -118,6 +119,13 @@ func publishApproved(cfg Config, slug string, show func(title, msg string) error
 			continue
 		}
 		td := repo.ticketPath(cfg.RemoteDir, key)
+		// A PR the operator closed stays closed, and saying so on the box ends the asking.
+		if err := checkPublishable(cfg, Target{Owner: owner, Repo: name, Ticket: key}, a.branch); errors.Is(err, errNothingToDo) {
+			if err := writePublishRecord(cfg, td, "closed", "", err.Error()); err != nil {
+				fmt.Fprintf(log, "%s %s: %v\n", slug, key, err)
+			}
+			continue
+		}
 		url, err := publishUp(dir, key)
 		if err != nil {
 			show(slug, fmt.Sprintf("%s: its draft PR did not open; the run board has why", key))
