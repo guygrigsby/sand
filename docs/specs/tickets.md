@@ -265,6 +265,12 @@ ended the assignment.
 | `reason` | string | The operator's words. Not empty |
 | `withdrawnAt` | Timestamp | |
 
+A withdrawal is final until the operator reinstates the assignment, a separate act from Retry.
+The run board's Reinstate sets `withdrawn.md` aside as `withdrawn.reinstated-<yyyymmdd-hhmmss>.md`,
+through a link and a remove so nothing is overwritten, then starts one dispatch. Sand reads only
+the name `withdrawn.md`, so a set-aside one is history, not state. The assignment then carries on
+from the steps its markers say are left.
+
 ## RetryRequest
 
 Value object, stored as `retry.md` in a ticket's directory or a help request's directory. Exists
@@ -302,7 +308,8 @@ A `retry.md` with nothing failed to redo becomes `retried-…` too, with `outcom
 
 - A retry redoes one failed step, never a step that is running or finished. A running unit's
   lock refuses it anyway.
-- A withdrawn ticket is not retried: withdrawing is the operator saying stop.
+- A withdrawn ticket is not retried: withdrawing is the operator saying stop. Reinstate, below
+  under Withdrawal, is how an operator takes that back.
 - Every retry is the operator's: nothing in sand writes `retry.md`, and dispatch never retries on
   its own, because each resume reloads the agent's whole session.
 
@@ -416,8 +423,6 @@ A CSV the operator declines moves to `inbox/rejected/F`, with `declined by the o
 
 ## Open, not assumed
 
-- Whether the run board offers Retry on a withdrawn ticket as "undo withdrawal and retry", or keeps
-  the two separate.
 
 - What should withdrawal do to the worktree and the branch? Today both stay, since they may hold
   work worth keeping. So `sand new` refuses a withdrawn key and prints the three commands that
