@@ -42,21 +42,40 @@ func setAside(dir, name, run string) error {
 	return err
 }
 
-// stepRetry takes a ticket's retry.md, redoing the first failed step there is: a stuck dispatch,
-// a check that failed, a check's answer that did not finish, or work that ended without a PR
-// description. The step itself runs in the same dispatch, after this.
-func stepRetry(base string, repo Target, dir string, out io.Writer) error {
-	if !exists(filepath.Join(dir, "retry.md")) {
-		return nil
+// failedStep is the first step of a ticket that failed, as Retry and nahid both see it.
+type failedStep struct {
+	kind  string      // "stuck", "check", "answer" or "work"
+	check branchCheck // the check, for "check" and "answer"
+	run   string      // the run that failed; for "stuck", when dispatch-error.md was written
+}
+
+// what says the failure in a few words, for a prompt or a record.
+func (f failedStep) what() string {
+	switch f.kind {
+	case "stuck":
+		return "the dispatcher is stuck on its next step (dispatch-error.md)"
+	case "check":
+		return "its " + f.check.label + " failed (run " + f.run + ")"
+	case "answer":
+		return "its agent's answer to the " + f.check.label + " did not finish (run " + f.run + ")"
 	}
-	if exists(filepath.Join(dir, "withdrawn.md")) {
-		return retryDone(dir, "withdrawn: reinstate it to carry on", "")
-	}
+	return "its work run " + f.run + " ended without a PR description"
+}
+
+// ticketFailure finds a ticket's first failed step: a stuck dispatch, a check that failed, a
+// check's answer that did not finish, or work that ended failed or lost with no PR description.
+func ticketFailure(base string, repo Target, dir string) (failedStep, bool) {
 	if exists(filepath.Join(dir, "dispatch-error.md")) {
-		if err := setAside(dir, "dispatch-error.md", ""); err != nil {
-			return err
+		return failedStep{kind: "stuck", run: frontMatterValue(readFile(filepath.Join(dir, "dispatch-error.md")), "at")}, true
+	}
+	// The checks start only once the work wrote its PR description.
+	if !exists(filepath.Join(dir, "pr-description.md")) {
+		run, _ := latestWorkRun(base, repo, filepath.Base(dir))
+		switch frontMatterValue(readFile(filepath.Join(base, repo.Owner, repo.Repo, "runs", run, "end.md")), "outcome") {
+		case "failed", "lost":
+			return failedStep{kind: "work", run: run}, true
 		}
-		return retryDone(dir, "the step dispatch was stuck on runs again", "")
+		return failedStep{}, false
 	}
 	for _, c := range branchChecks {
 		switch answered(base, repo, dir, c) {
@@ -64,27 +83,49 @@ func stepRetry(base string, repo Target, dir string, out io.Writer) error {
 			continue
 		case checkStuck:
 			if frontMatterValue(readFile(filepath.Join(dir, c.name+".md")), "outcome") == "failed" {
-				run := frontMatterValue(readFile(filepath.Join(dir, c.name+"-run.md")), "run")
-				if err := setAside(dir, c.name+".md", run); err != nil {
-					return err
-				}
-				if err := setAside(dir, c.name+"-run.md", run); err != nil {
-					return err
-				}
-				return retryDone(dir, "the "+c.label+" runs again", "")
+				return failedStep{kind: "check", check: c, run: frontMatterValue(readFile(filepath.Join(dir, c.name+"-run.md")), "run")}, true
 			}
-			run := frontMatterValue(readFile(filepath.Join(dir, c.name+"-resumed.md")), "run")
-			if err := setAside(dir, c.name+"-resumed.md", run); err != nil {
-				return err
-			}
-			return retryDone(dir, "the agent answers the "+c.label+" again", "")
+			return failedStep{kind: "answer", check: c, run: frontMatterValue(readFile(filepath.Join(dir, c.name+"-resumed.md")), "run")}, true
 		}
 		break // not done yet, so nothing after it has run
 	}
-	if !exists(filepath.Join(dir, "pr-description.md")) {
-		return retryWork(base, repo, dir, out)
+	return failedStep{}, false
+}
+
+// stepRetry takes a ticket's retry.md, redoing its first failed step. The step itself runs in
+// the same dispatch, after this.
+func stepRetry(base string, repo Target, dir string, out io.Writer) error {
+	if !exists(filepath.Join(dir, "retry.md")) {
+		return nil
 	}
-	return retryDone(dir, "nothing to retry", "")
+	if exists(filepath.Join(dir, "withdrawn.md")) {
+		return retryDone(dir, "withdrawn: reinstate it to carry on", "")
+	}
+	f, ok := ticketFailure(base, repo, dir)
+	if !ok {
+		return retryDone(dir, "nothing to retry", "")
+	}
+	switch f.kind {
+	case "stuck":
+		if err := setAside(dir, "dispatch-error.md", ""); err != nil {
+			return err
+		}
+		return retryDone(dir, "the step dispatch was stuck on runs again", "")
+	case "check":
+		if err := setAside(dir, f.check.name+".md", f.run); err != nil {
+			return err
+		}
+		if err := setAside(dir, f.check.name+"-run.md", f.run); err != nil {
+			return err
+		}
+		return retryDone(dir, "the "+f.check.label+" runs again", "")
+	case "answer":
+		if err := setAside(dir, f.check.name+"-resumed.md", f.run); err != nil {
+			return err
+		}
+		return retryDone(dir, "the agent answers the "+f.check.label+" again", "")
+	}
+	return retryWork(base, repo, dir, out)
 }
 
 // retryWork resumes the agent's session when its newest work or resume run ended failed or lost.

@@ -266,6 +266,10 @@ each step, so a second dispatch over the same files does nothing:
   table is in `docs/specs/tickets.md`. Guy withdrew four tickets whose only failure was a resume
   sand broke, because withdrawing was the only button there was, and a withdrawal is final.
   Nothing retries on its own: each resume reloads the agent's whole session, which costs.
+- **nahid comes when a step fails** (ADR 0007). Dispatch starts it, on Fable with every tool, in
+  the ticket's worktree, once for each failure and at most twice a ticket. It fixes the box and
+  writes `retry.md`, writes up a sand bug in `fix.md` without touching it, or asks the operator.
+  Agents can ask it too, with `to: nahid`.
 - **A step that keeps failing says so.** Its error goes to `dispatch-error.md` in the help or ticket
   directory, which `up` shows, rather than repeating unseen on every dispatch.
 - **The requester ends its turn rather than waiting.** A headless agent polling for a file burns

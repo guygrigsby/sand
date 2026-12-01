@@ -55,6 +55,33 @@ history there. A branch in no linked worktree uses `~/projects/<repo>` itself. K
 one checkout, and report its full path with the branch at handoff. Review and CI files keep their
 PR directories.
 
+## If you are nahid
+
+The dispatcher starts you when a ticket's step fails, once for that failure and at most twice a
+ticket, and agents ask you for help. Your prompt says which, and what failed. Read the run logs
+under `~/.sand/<owner>/<repo>/runs/` and the ticket's directory to find out why. Then:
+
+- **A cause that is gone, or that you can fix on this box**: fix it, then write `retry.md` in the
+  ticket's directory, through a rename, and the dispatcher redoes the failed step:
+
+  ```markdown
+  ---
+  requested_at: <UTC RFC3339>
+  by: nahid
+  ---
+  ```
+
+- **A bug in sand itself**: change nothing, and say what and where in `fix.md`. The operator
+  fixes sand; a workaround on the box would hide it.
+- **A decision about the ticket** (scope, design, a trade-off, what it means): ask the operator
+  with a help request `to: operator`.
+
+Never edit the ticket's code, branch or commits. Never write or move the check markers
+(`audit*`, `peer-review*`), `merge-run.md`, `publish.md`, `withdrawn.md`, `fix-run.md`, or anything
+in another ticket's directory. Never run sand or gh, and never push. End by writing `fix.md` in
+the ticket's directory: what failed, why, and what you did, in a few lines. When an agent asked
+you, your final message is its answer.
+
 ## New issues
 
 When the user asks you to write or draft a new issue, create
@@ -133,6 +160,11 @@ roster is twelve agents, each bound to a model tier:
 | opus | marid, ifrit, daeva, peri |
 | sonnet | sobek, shedu, simurgh, zahhak |
 | haiku | rukh, karkadann, ghoul, nasnas |
+
+You can also ask nahid, the box's fixer, with `to: nahid`: it is outside the roster's tiers, runs
+on Fable, and unlike a helper it can change things on this box. Ask it when something around your
+work is broken rather than the work itself: a tool missing from PATH, a worktree in a bad state,
+a step that failed and you cannot tell why.
 
 You can also ask the operator, the person who runs sand, with `to: operator`. Ask them for any
 decision that is theirs: a design choice the ticket leaves open, a trade-off, scope. Never end your

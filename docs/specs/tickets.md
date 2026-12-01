@@ -313,8 +313,9 @@ A `retry.md` with nothing failed to redo becomes `retried-…` too, with `outcom
   lock refuses it anyway.
 - A withdrawn ticket is not retried: withdrawing is the operator saying stop. Reinstate, below
   under Withdrawal, is how an operator takes that back.
-- Every retry is the operator's: nothing in sand writes `retry.md`, and dispatch never retries on
-  its own, because each resume reloads the agent's whole session.
+- A retry is the operator's or nahid's (ADR 0007): dispatch itself never retries on its own,
+  because each resume reloads the agent's whole session. nahid writes `retry.md` with
+  `by: nahid` after fixing what made the step fail, and comes at most twice a ticket.
 
 ## Everything at once
 
