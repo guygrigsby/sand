@@ -1,7 +1,6 @@
 # ADR 0002: A fixed pool of agents bound to models, with triage, help and audit
 
-- **Status:** Accepted for the roster and triage; proposed for help and audit, pending the
-  dispatcher's form
+- **Status:** Accepted
 - **Date:** 2026-12-01
 - **Change size:** large (DDD applied)
 
@@ -43,7 +42,7 @@ and its threads. The GLM pass over a branch is an audit, and picking a ticket's 
    an audit each end a run. So the unit's ExecStopPost starts the dispatcher on the box, with no
    watcher and no clock. It works while the Mac sleeps, which is why the dispatcher is on the box.
 
-## Open decision: the dispatcher's form
+## The dispatcher's form (decided: 2)
 
 It starts runs and resumes sessions on the box with nobody on the Mac, so real logic lives there:
 reading the harness's JSON and deciding the next step.
@@ -54,14 +53,16 @@ reading the harness's JSON and deciding the next step.
    free `sand box dispatch`. Same code, same tests. It ends the "no sand on the box" rule. ADR
    0001 named the third box-side file as the point to revisit that rule.
 
-Recommendation: 2.
+Guy chose 2. `make install` and `install.sh` put Linux builds beside the Mac's binary, and the Mac
+copies the box's to `~/.sand/bin/sand` when its checksum differs (`boxbin.go`).
 
 ## Consequences
 
 - The model is chosen per ticket, so most tickets stop costing Opus.
 - Agent names are now identities with a tier. The run board can show which tier is busy.
 - Twelve assignments at most. A thirteenth ticket waits for a withdrawal, or goes to another tier.
-- Help and audit wait on the dispatcher's form. Triage and the roster do not.
+- The box now runs one sand subcommand. Revisit if it ever needs a credential: that would be the
+  ring broken, not extended.
 
 ## Alternatives considered
 

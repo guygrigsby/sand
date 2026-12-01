@@ -310,7 +310,8 @@ harness skill directory. The Mac writes it there over ssh: the text is compiled 
 `sand new`, `sand comments pull` and `sand ci pull` each install it before they hand this box
 any work, so it is the same version as the tool that wrote the prompt you were started with.
 
-Nothing about it is yours to maintain. There is no `sand` on this box to re-install it with,
+Nothing about it is yours to maintain. The `sand` in `~/.sand/bin` on this box is the Mac's
+dispatcher, not a tool for you: never run it. There is nothing on this box to re-install the skill with,
 this repo needs no checkout here, and editing the file or its link is pointless because the next
 pull overwrites it. If it disagrees with what actually happens, say so and stop rather than
 working around it; the fix is `sand skill install --remote` on the Mac, and it is one command.

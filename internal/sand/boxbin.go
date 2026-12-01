@@ -1,0 +1,85 @@
+package sand
+
+// The box runs sand for one job: `sand box dispatch`, which starts the next run when one ends
+// (ADR 0002). It holds no credential and talks to no GitHub. It is a Linux build of the same
+// version as the Mac's, which the Mac copies to the box like the skill, so the two cannot be
+// different releases.
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+// boxBinaryPath is where the box's sand lives, under the login home.
+const boxBinaryPath = ".sand/bin/sand"
+
+// localBoxBinary is the Linux build for the box's architecture: beside this binary, as
+// `make install` and install.sh put it, or SAND_BOX_BINARY.
+func localBoxBinary(arch string) (string, error) {
+	if p := os.Getenv("SAND_BOX_BINARY"); p != "" {
+		return p, nil
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(filepath.Dir(self), "sand-linux-"+arch), nil
+}
+
+// boxArch is the box's architecture in Go's spelling.
+func boxArch(host string) (string, error) {
+	out, err := exec.Command(sshBin(), host, "uname -m").Output()
+	if err != nil {
+		return "", fmt.Errorf("asking %s its architecture: %w", host, err)
+	}
+	switch m := strings.TrimSpace(string(out)); m {
+	case "x86_64", "amd64":
+		return "amd64", nil
+	case "aarch64", "arm64":
+		return "arm64", nil
+	default:
+		return "", fmt.Errorf("%s is %s, which sand has no build for", host, m)
+	}
+}
+
+// installBoxBinary puts this version's Linux build at ~/.sand/bin/sand on the box when the bytes
+// there differ. The byte count is checked on arrival for the reason the skill's is: a dropped
+// connection reaches `cat` as an ordinary end of input, and half a binary would install clean.
+func installBoxBinary(cfg Config, out io.Writer) error {
+	arch, err := boxArch(cfg.Host)
+	if err != nil {
+		return err
+	}
+	local, err := localBoxBinary(arch)
+	if err != nil {
+		return err
+	}
+	body, err := os.ReadFile(local)
+	if err != nil {
+		return fmt.Errorf("no Linux build of sand at %s for the box's dispatcher, so help and audits "+
+			"will not run: `make install` builds it, or reinstall with install.sh", local)
+	}
+	sum := sha256.Sum256(body)
+	want := hex.EncodeToString(sum[:])
+	have, _ := exec.Command(sshBin(), cfg.Host, `sha256sum "$HOME"/`+boxBinaryPath+` 2>/dev/null`).Output()
+	if f := strings.Fields(string(have)); len(f) > 0 && f[0] == want {
+		return nil
+	}
+	remote := fmt.Sprintf(`set -e; b="$HOME"/%s; mkdir -p "$(dirname "$b")"; cat > "$b.new"; `+
+		`n=$(wc -c < "$b.new" | tr -d ' '); [ "$n" -eq %d ] || { rm -f "$b.new"; echo "arrived as $n bytes of %d" >&2; exit 1; }; `+
+		`chmod +x "$b.new"; mv "$b.new" "$b"`, boxBinaryPath, len(body), len(body))
+	cmd := exec.Command(sshBin(), cfg.Host, remote)
+	cmd.Stdin = bytes.NewReader(body)
+	if msg, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("installing sand on %s: %w (%s)", cfg.Host, err, strings.TrimSpace(string(msg)))
+	}
+	fmt.Fprintf(out, "%s:~/%s installed (%s, %s)\n", cfg.Host, boxBinaryPath, arch, want[:12])
+	return nil
+}

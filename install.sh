@@ -66,6 +66,18 @@ version=$("$dest" --version 2>/dev/null) || {
 }
 echo "sand: $dest ($version)"
 
+# A Mac drives a Linux box, and the box runs this same version for one job: starting the next run
+# when one ends. So the Linux builds go beside the Mac's binary, where sand looks for the one to
+# copy over. Missing ones cost the box's help and audit steps, not the install.
+if [ "$os" = darwin ]; then
+  for a in amd64 arm64; do
+    l="sand-linux-$a"
+    if [ -z "${VERSION:-}" ] || [ "$VERSION" = latest ]; then u="$base/latest/download/$l"; else u="$base/download/$VERSION/$l"; fi
+    if curl -fsSL -o "$BIN_DIR/$l.new" "$u"; then chmod +x "$BIN_DIR/$l.new" && mv "$BIN_DIR/$l.new" "$BIN_DIR/$l"
+    else rm -f "$BIN_DIR/$l.new"; echo "sand: no $l in this release; the box's dispatcher will not install" >&2; fi
+  done
+fi
+
 # A harness on this machine gets the skill, since the text is already here and the install is
 # idempotent. That is a convenience for whoever is running an agent locally, not how the box is
 # served; nothing is installed for a harness that is not here.

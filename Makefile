@@ -60,9 +60,12 @@ release:
 	git tag -s $(VERSION) -m "sand $(VERSION)"
 	git push origin $(VERSION)
 
-# GOBIN, or ~/go/bin.
+# GOBIN, or ~/go/bin. The Linux builds go beside it, for the box: `sand box dispatch` runs there,
+# and the Mac copies the build for the box's architecture over (internal/sand/boxbin.go).
 install:
-	$(GO) install .
+	$(GO) install $(LDFLAGS) .
+	@bin=$$($(GO) env GOBIN); bin=$${bin:-$$($(GO) env GOPATH)/bin}; \
+	for a in amd64 arm64; do GOOS=linux GOARCH=$$a $(GO) build $(LDFLAGS) -o "$$bin/$(BIN)-linux-$$a" . || exit 1; done
 
 redeploy: install
 
