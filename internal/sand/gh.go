@@ -27,6 +27,10 @@ type Target struct {
 	Branch  string
 	HeadSHA string
 	Author  string
+
+	// Ticket is the Jira key of the assignment a branch with no PR yet belongs to. Its PR
+	// description is in the ticket's directory, and it opens as a draft.
+	Ticket string
 }
 
 func (t Target) Slug() string { return t.Owner + "/" + t.Repo }
@@ -54,8 +58,8 @@ type Review struct {
 
 var prURLRe = regexp.MustCompile(`github\.com/([^/]+)/([^/]+)/pull/(\d+)`)
 
-// ResolveTarget works out which PR to act on: an explicit URL, an explicit number in
-// the current repo, or the PR for the current branch.
+// ResolveTarget works out which PR to act on: an explicit URL, or an explicit number in the
+// current repo. With none named, commands work on every box branch instead (boxBranches).
 func ResolveTarget(arg string) (Target, error) {
 	if m := prURLRe.FindStringSubmatch(arg); m != nil {
 		n, _ := strconv.Atoi(m[3])
@@ -75,21 +79,7 @@ func ResolveTarget(arg string) (Target, error) {
 		return t, nil
 	}
 
-	// No PR given: the branch checked out here is the answer, asked the way status and up ask
-	// it. This used to be a bare `gh pr view`, which guesses the head repo from the local
-	// remotes and reads the box's (box:projects/other) as owner "projects": it
-	// looked for a head of `projects:<branch>`, found nothing, and said there was no open PR
-	// for a branch whose PR was open. Naming the repo and the head leaves nothing to guess,
-	// and there is one implementation of "which PR is this branch's" rather than two that
-	// disagree about it.
-	t, found, err := currentBranchPR()
-	if err != nil {
-		return Target{}, fmt.Errorf("looking for the PR for branch %q: %w", currentBranch(), err)
-	}
-	if !found {
-		return Target{}, fmt.Errorf("no open PR for branch %q in %s; pass a number or URL", t.Branch, t.Slug())
-	}
-	return t, nil
+	return Target{}, fmt.Errorf("no PR given")
 }
 
 func currentRepo() (Target, error) {
@@ -102,38 +92,6 @@ func currentRepo() (Target, error) {
 		return Target{}, fmt.Errorf("unexpected repo name %q from gh", repo.NameWithOwner)
 	}
 	return Target{Owner: owner, Repo: name}, nil
-}
-
-func currentBranchPR() (Target, bool, error) {
-	t, err := currentRepo()
-	if err != nil {
-		return Target{}, false, err
-	}
-	branch := currentBranch()
-	if selectedWorktree != nil {
-		branch = selectedWorktree.branch
-	}
-	var prs []struct {
-		Number      int    `json:"number"`
-		Title       string `json:"title"`
-		URL         string `json:"url"`
-		HeadRefName string `json:"headRefName"`
-		HeadRefOID  string `json:"headRefOid"`
-	}
-	if err := ghJSON(&prs, "pr", "list", "--repo", t.Slug(), "--head", branch, "--state", "open",
-		"--limit", "2", "--json", "number,title,url,headRefName,headRefOid"); err != nil {
-		return Target{}, false, err
-	}
-	if len(prs) == 0 {
-		t.Branch = branch
-		return t, false, nil
-	}
-	if len(prs) > 1 {
-		return Target{}, false, fmt.Errorf("more than one open PR for branch %q in %s", branch, t.Slug())
-	}
-	pr := prs[0]
-	t.Number, t.Title, t.URL, t.Branch, t.HeadSHA = pr.Number, pr.Title, pr.URL, pr.HeadRefName, pr.HeadRefOID
-	return t, true, nil
 }
 
 func fetchIssue(number int) (issue, error) {

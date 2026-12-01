@@ -146,45 +146,6 @@ func TestSignImportsTheBoxsBranch(t *testing.T) {
 	}
 }
 
-// `sand sign --push` with this checkout on one branch and the box on another signed, force
-// pushed and realigned a branch nobody was working on, without a question, because the Mac's
-// current branch is only a guess at what the round is about. No branch named means the two have
-// to agree, and the flags that skip questions do not skip this one.
-func TestSignRefusesToGuessBetweenTwoBranches(t *testing.T) {
-	dir, _ := signRepo(t)
-	box := boxRepo(t, dir, "feature")
-	mustRun(t, dir, "git", "push", "--quiet", box, "main")
-	mustRun(t, dir, "git", "--git-dir", box, "symbolic-ref", "HEAD", "refs/heads/main")
-	before := mustRun(t, dir, "git", "rev-parse", "feature")
-
-	var out strings.Builder
-	o := signOpts(&out, "") // Yes and, below, Push: the flags that skip every other question
-	o.Push, o.Box = true, box
-	_, err := Sign(o)
-	if err == nil {
-		t.Fatalf("signed the branch this checkout happened to be on\n%s", out.String())
-	}
-	for _, want := range []string{"this checkout is on feature", "box is on main", "sand sign main"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error does not mention %q: %v", want, err)
-		}
-	}
-	if after := mustRun(t, dir, "git", "rev-parse", "feature"); after != before {
-		t.Errorf("history moved anyway: %s → %s", short(before), short(after))
-	}
-	if refs := mustRun(t, dir, "git", "for-each-ref", "refs/remotes/origin/feature"); refs != "" {
-		t.Errorf("pushed the guess: %q", refs)
-	}
-
-	// Naming the branch is the way to say which one you meant, so it is not blocked by the
-	// disagreement it resolves.
-	out.Reset()
-	o.Branch = "feature"
-	if _, err := Sign(o); err != nil {
-		t.Fatalf("named branch refused as well: %v\n%s", err, out.String())
-	}
-}
-
 // The import moves this checkout's branch to the box's copy, and when that is backwards, what
 // was here goes somewhere with a name. The reflog is not something to have to think of at the
 // moment you notice a commit missing, so the run leaves a branch and says so.
@@ -694,6 +655,10 @@ func TestSignRepairsAPreSigningLineageWhenAsked(t *testing.T) {
 	if !strings.Contains(out.String(), "Repaired:") {
 		t.Errorf("repair not reported:\n%s", out.String())
 	}
+	beforePrompt, _, _ := strings.Cut(out.String(), "Drop the duplicated")
+	if !strings.Contains(beforePrompt, "unsigned copies") || !strings.Contains(beforePrompt, "origin/feature") {
+		t.Errorf("repair prompt omitted the duplicate history:\n%s", out.String())
+	}
 
 	local := mustRun(t, dir, "git", "rev-parse", "feature")
 	for name, ref := range map[string]string{"remote": remote, "box": box} {
@@ -707,9 +672,66 @@ func TestSignRepairsAPreSigningLineageWhenAsked(t *testing.T) {
 	if strings.Count(log, "feature: a") != 1 || strings.Count(log, "feature: d, on the stale lineage") != 1 {
 		t.Errorf("unexpected history:\n%s", log)
 	}
-	for _, sha := range strings.Fields(mustRun(t, dir, "git", "rev-list", "feature", "--not", "origin/main")) {
+	for sha := range strings.FieldsSeq(mustRun(t, dir, "git", "rev-list", "feature", "--not", "origin/main")) {
 		if raw := mustRun(t, dir, "git", "cat-file", "commit", sha); !strings.Contains(raw, "gpgsig") {
 			t.Errorf("unsigned commit remains: %s", short(sha))
+		}
+	}
+}
+
+func TestSignRefusesRepairOverChangedPublishedCommits(t *testing.T) {
+	dir, remote := signRepo(t)
+	mustRun(t, dir, "git", "reset", "--hard", "--quiet", "main")
+	commit(t, dir, "archive.txt", "no xattrs\n", "release: strip xattrs")
+	boundary := mustRun(t, dir, "git", "rev-parse", "HEAD")
+	commit(t, dir, "workflow.txt", "publish unsigned assets\n", "release: sign in CI")
+	commit(t, dir, "install.txt", "installer\n", "release: add installer")
+
+	var out strings.Builder
+	o := signOpts(&out, "")
+	o.Push = true
+	if _, err := Sign(o); err != nil {
+		t.Fatalf("first round: %v\n%s", err, out.String())
+	}
+	published := mustRun(t, dir, "git", "rev-parse", "feature")
+
+	// The box replaces two published commits but retains the first unsigned commit.
+	mustRun(t, dir, "git", "reset", "--hard", "--quiet", boundary)
+	commit(t, dir, "workflow.txt", "publish signed assets\n", "release: sign in CI")
+	commit(t, dir, "install.txt", "installer\n", "release: add installer")
+	imported := mustRun(t, dir, "git", "rev-parse", "feature")
+	box := boxAtURL(t, dir, "feature")
+	mustRun(t, dir, "git", "switch", "--quiet", "main")
+	mustRun(t, dir, "git", "branch", "-D", "feature")
+	mustRun(t, dir, "git", "checkout", "--quiet", "-b", "feature")
+	harness(t)
+
+	cmd := root()
+	cmd.SetArgs([]string{"sign", "feature", "--host", "box", "--push", "-y"})
+	cmd.SetIn(strings.NewReader("y\n"))
+	out.Reset()
+	cmd.SetOut(&out)
+	t.Cleanup(func() { flagYes, flagPush = false, false })
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "refusing to repair") {
+		t.Errorf("want refusal before rebase, got %v\n%s", err, out.String())
+	}
+	if strings.Contains(out.String(), "Drop the duplicated") || strings.Contains(out.String(), "CONFLICT") {
+		t.Errorf("offered or attempted an unsafe rebase:\n%s", out.String())
+	}
+	if err != nil {
+		for _, want := range []string{"origin/feature", "release: sign in CI", "release: add installer"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("refusal missing %q: %v", want, err)
+			}
+		}
+	}
+	if err := checkInProgress(filepath.Join(dir, ".git")); err != nil {
+		t.Errorf("left an operation in progress: %v", err)
+	}
+	for repo, want := range map[string]string{dir: imported, box: imported, remote: published} {
+		if got := mustRun(t, repo, "git", "rev-parse", "feature"); got != want {
+			t.Errorf("%s moved to %s, want %s", repo, short(got), short(want))
 		}
 	}
 }
@@ -813,7 +835,7 @@ func TestSignOnlySignsWhatIsNotSignedYet(t *testing.T) {
 	}
 
 	now := map[string]bool{}
-	for _, sha := range strings.Fields(mustRun(t, dir, "git", "rev-list", "feature", "--not", "origin/main")) {
+	for sha := range strings.FieldsSeq(mustRun(t, dir, "git", "rev-list", "feature", "--not", "origin/main")) {
 		now[sha] = true
 		if raw := mustRun(t, dir, "git", "cat-file", "commit", sha); !hasSignature(raw) {
 			t.Errorf("%s came out of the second round unsigned", sha)
@@ -886,6 +908,9 @@ func TestSignPushesAfterTheRemoteBranchWasDeleted(t *testing.T) {
 	mustRun(t, dir, "git", "fetch", "--quiet", "origin")
 	deleted := mustRun(t, dir, "git", "rev-parse", "refs/remotes/origin/feature")
 	mustRun(t, dir, "git", "push", "--quiet", "--delete", remote, "feature") // the PR merged, say
+	// The stale ref is put back by hand. Older git left it, but newer git also deletes the
+	// tracking ref of a remote whose URL the push named, and CI runs newer git.
+	mustRun(t, dir, "git", "update-ref", "refs/remotes/origin/feature", deleted)
 	if got := mustRun(t, dir, "git", "rev-parse", "refs/remotes/origin/feature"); got != deleted {
 		t.Fatalf("the test did not reproduce a stale tracking ref: %s", short(got))
 	}
@@ -1214,7 +1239,7 @@ func TestHasSignatureIgnoresTheMessage(t *testing.T) {
 // rebase would flatten and commit-tree preserves, with the rewritten hashes dropped.
 func countParents(log string) string {
 	var lines []string
-	for _, line := range strings.Split(strings.TrimSpace(log), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(log), "\n") {
 		fields := strings.Fields(line)
 		n := 0
 		for _, f := range fields {
@@ -1271,7 +1296,7 @@ func TestUpPreservesRemoteAhead(t *testing.T) {
 	mustRun(t, dir, "git", "push", "--quiet", "origin", "topic")
 	remoteBefore := mustRun(t, dir, "git", "--git-dir", remote, "rev-parse", "topic")
 	harness(t)
-	if err := runPull(nil); err != nil {
+	if err := runPull(pr42); err != nil {
 		t.Fatal(err)
 	}
 	cmd := upCmd()

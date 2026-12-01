@@ -36,6 +36,7 @@ type StatusOpts struct {
 	Base    string
 	Box     string // the box's checkout as a git URL, empty when there is no host or no checkout
 	RepoDir string // the checkout on the box, empty for the default ~/projects/<repo>
+	Lock    string // the agent lock of that checkout, empty for the repo's
 	Out     io.Writer
 }
 
@@ -171,14 +172,14 @@ func boxStatus(o StatusOpts) boxState {
 	}
 
 	dir := cmp.Or(o.RepoDir, checkoutDir(o.Target))
-	lock := remoteQuote(agentLock(o.Cfg.RemoteDir, o.Target.Repo))
+	lock := remoteQuote(cmp.Or(o.Lock, agentLock(o.Cfg.RemoteDir, o.Target.Repo)))
 	probe := fmt.Sprintf(boxProbe, remoteQuote(dir), lock, lock)
 	out, err := exec.Command(sshBin(), o.Cfg.Host, probe).Output()
 	if err != nil {
 		s.Err = fmt.Errorf("ssh %s: %w", o.Cfg.Host, err)
 		return s
 	}
-	for _, line := range strings.Split(string(out), "\n") {
+	for line := range strings.SplitSeq(string(out), "\n") {
 		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
 		if !ok {
 			continue
@@ -251,6 +252,10 @@ func countBoxFiles(o StatusOpts, s *boxState) {
 // on. A box that cannot be reached or a branch nothing has is reported, not guessed at.
 func lineage(g gitCmd, o StatusOpts, s *boxState) {
 	if o.Box == "" || s.Branch == "" || s.Missing || s.Err != nil {
+		return
+	}
+	if !validBranch(s.Branch) {
+		s.DupErr = fmt.Errorf("the box reports its branch as %q, which is not a branch name", s.Branch)
 		return
 	}
 	base := o.Remote + "/" + o.Base
@@ -446,13 +451,12 @@ func nextStep(o StatusOpts, rep statusReport) string {
 	if o.HasPR {
 		pr = " " + strconv.Itoa(o.Target.Number)
 	}
-	pr += worktreeArg()
 	b, m, h := rep.box, rep.mac, rep.hub
 
 	switch {
 	case len(b.Dups) > 0:
-		return fmt.Sprintf("sand sign --push%s, which will refuse and print the recovery: "+
-			"%d commit(s) on the box are unsigned copies of commits already pushed", worktreeArg(), len(b.Dups))
+		return fmt.Sprintf("sand sign --push, which will refuse and print the recovery: "+
+			"%d commit(s) on the box are unsigned copies of commits already pushed", len(b.Dups))
 	case b.Agent:
 		return "nothing: an agent is working on the box, and a second one in that tree is not a race to lose"
 	case b.Dirty > 0:

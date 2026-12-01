@@ -44,17 +44,18 @@ var canonicalSkillPath = filepath.Join(".agents", "skills", skillFile)
 // dir, Claude Code only reads <name>/SKILL.md. Neither discovers a top-level .md in
 // ~/.agents/skills, so both get a link.
 type agentHarness struct {
-	Name      string   // the `harness` config value, and the name install prints
-	marker    string   // ~/<marker> exists when this harness is installed
-	link      string   // where its loader reads the skill
-	run       []string // headless invocation; the prompt is appended as one argument
-	modelFlag string   // the flag it takes a model with
+	Name        string   // the `harness` config value, and the name install prints
+	marker      string   // ~/<marker> exists when this harness is installed
+	link        string   // where its loader reads the skill
+	run         []string // headless invocation; the prompt is appended as one argument
+	modelFlag   string   // the flag it takes a model with
+	sessionFlag string   // the flag it takes a session id with, given before the run starts
 }
 
 var harnesses = []agentHarness{
 	{
 		Name: "pi", marker: ".pi", link: filepath.Join(".pi", "agent", "skills", skillFile),
-		run: []string{"pi", "--print"}, modelFlag: "--model",
+		run: []string{"pi", "--print"}, modelFlag: "--model", sessionFlag: "--session-id",
 	},
 	{
 		Name: "claude", marker: ".claude", link: filepath.Join(".claude", "skills", skillName, "SKILL.md"),
@@ -65,7 +66,7 @@ var harnesses = []agentHarness{
 		// route to GitHub is the case that mode is documented for.
 		run: []string{"claude", "--print", "--verbose", "--output-format", "stream-json",
 			"--permission-mode", "bypassPermissions"},
-		modelFlag: "--model",
+		modelFlag: "--model", sessionFlag: "--session-id",
 	},
 }
 
@@ -166,7 +167,7 @@ func InstallSkillRemote(host string) (RemoteSkill, error) {
 		return got, fmt.Errorf("installing the skill on %s: %w (%s)", host, err, strings.TrimSpace(errs.String()))
 	}
 
-	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(out.String()), "\n") {
 		// Verb first and the path last, unsplit: a $HOME with a space in it is not this
 		// tool's problem to have, but it is not worth a parse that mangles it either.
 		verb, rest, _ := strings.Cut(strings.TrimSpace(line), " ")

@@ -5,12 +5,12 @@ branch from the box, then re-creates the commits the branch adds over `<remote>/
 not signed already, with `git commit-tree -S` under `git filter-branch`, verifies the result,
 offers to push with `--force-with-lease` and, once that push is on the remote, puts the same
 history on the box. Flags: `--remote` (origin), `--base` (main), `--yes`, `--push`, `--dry-run`,
-`--allow-other-authors`, `--worktree`.
+`--allow-other-authors`.
 
-`--worktree <sandbox-path>` names the sandbox checkout and selects its checked-out branch. An explicit branch argument must match it.
-The import, receive checks and return push all use this path, so the sandbox's primary checkout can stay on another branch.
-On the Mac, signing uses the branch's existing worktree or a temporary checkout. Other local checkouts retain their branches and uncommitted files.
-The same path applies inside `up`, `push` and `pr create`. Existing signature, lineage and lease checks still apply.
+The branch picks the box checkout: its linked worktree on the box, else the primary checkout
+(`docs/workflow.md`). The import, receive checks and return push all use it, so the box's primary
+checkout can stay on another branch. On the Mac, a named branch other than the current one is signed
+in its local worktree or a temporary checkout, so the Mac checkout keeps its branch and files.
 
 - **Nothing to sign is not nothing to do.** A branch can arrive here fully signed with the remote
   still behind it: `git rebase` on a Mac with `commit.gpgsign` signs what it replays, so the
@@ -87,6 +87,13 @@ The same path applies inside `up`, `push` and `pr create`. Existing signature, l
   until the push replaces it. Afterwards the run recomputes what to sign from the new history
   and re-checks for twins, because a rebase that kept both sides of a conflict is a refusal
   again, not a signature.
+- **A matching prefix does not make every later commit safe to replay.** The box can replace
+  published commits with changed content while its first commit still matches the signed copy.
+  A new Mac branch does not imply a new remote branch. Rebase over the published tip can then
+  conflict or combine both versions. Before any repair offer, sand checks for published commits
+  outside the imported history, base and matching twins. It refuses the repair and lists those
+  commits. The operator must preserve the published history and add the intended changes on top.
+  Safe repair offers show the duplicate pairs and recovery commands before the prompt.
 - **Only what is unsigned, and what sits on top of it.** Review is a loop, so most runs meet a
   branch that is already partly signed, and re-signing a commit moves its hash, which kills
   every reply already posted quoting it. The already-signed commits go to filter-branch as
@@ -117,18 +124,13 @@ The same path applies inside `up`, `push` and `pr create`. Existing signature, l
   The benchmarks are in `bench_test.go`; `go test` does not run them.
 - **filter-branch, not rebase.** It replays the original trees with rewritten parents, so merge
   commits survive and no content conflict is possible. A rebase would flatten or stall.
-- **No branch named means the two machines have to agree which one it is.** The Mac's current
-  branch is a guess at what the round is about, and `--push` acts on the guess without asking: a
-  Mac on one branch and a box on another is how a branch nobody was working on got signed, force
-  pushed and realigned in one command. So a bare `sand sign` reads the box's checked-out branch
-  (`boxCurrentBranch`, `ls-remote --symref HEAD` over the URL the import already uses) and stops
-  when it differs, naming both and the two ways to say which was meant. `--yes` and `--push` do
-  not cover it, for the reason `checkSigningIdentity` is not covered by `--yes` either: those
-  flags answer for work the operator named, and this is the name itself. A stop rather than a
-  prompt, because a prompt is what `--push` was asked to skip, and because `confirm` defaults to
-  no, so an unattended run would answer "do not push" and read as a clean round. `sand up` is
-  unaffected: its branch comes from the PR, so it is always named. A box that cannot say which
-  branch it has out (detached HEAD, a bare stand-in, no answer) is not a disagreement.
+- **No branch named means every branch the box has out, each named.** A bare `sand sign` used to
+  sign the Mac's current branch, guarded by a stop when the box's checkout was on another: a Mac on
+  one branch and a box on another is how a branch nobody was working on got signed, force pushed
+  and realigned in one command. With the branches coming from the box's own checkout list
+  (`docs/workflow.md`), every run names its branch and there is nothing left to disagree about,
+  so the guard went with the guess it guarded. Each branch still gets its own prompt and its own
+  refusals; `--yes` and `--push` apply to each.
 - **The import is a `git fetch` of the box's URL, and used to be a separate binary.** That one
   reached the box through a git remote named `ai`, so every checkout without such a remote
   refused to sign, naming a remote nothing in this tool has ever used, and a fresh clone of this
@@ -162,7 +164,7 @@ The same path applies inside `up`, `push` and `pr create`. Existing signature, l
   with `onBox` and `alignBox`). A box that does not answer is the network or the alias, and the
   error says which host it used and the `ssh <host> true` that fails the same way. A box that
   answers without the branch is the branch, and the error points at `sand status` and
-  `sand new <issue>`. A fetch that fails while the box has the branch is neither, and says so
+  `sand new`. A fetch that fails while the box has the branch is neither, and says so
   rather than guessing.
 - **A branch argument is checked before the fetch sees it.** `sand sign push`, a slip for
   `--push`, once reached that binary as a branch name and it read the word as its own push

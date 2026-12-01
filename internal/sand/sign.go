@@ -106,31 +106,6 @@ func Sign(o SignOpts) (SignResult, error) {
 		return res, err
 	}
 
-	// The Mac's current branch is a guess at what to sign, and `--push` acts on the guess
-	// without asking: this checkout on one branch and the box on another is how a branch nobody
-	// was working on got signed, force-pushed and realigned. When no branch was named, the two
-	// machines have to agree about which one it is.
-	//
-	// Neither --yes nor --push covers this, for the same reason checkSigningIdentity is not
-	// covered by --yes: those flags answer for work the operator named, and this is the name
-	// itself. It is a stop rather than a prompt because a prompt is exactly what `--push` was
-	// asked to skip, and because confirm defaults to no, so an unattended run would answer
-	// "don't push" and look like a successful signing round.
-	//
-	// A box that cannot say which branch it is on (a detached HEAD, a bare repo, no answer at
-	// all) is not evidence of disagreement. A box that cannot hand the branch over is
-	// importBranch's stop, with its own message.
-	if o.Branch == "" && o.Box != "" {
-		if boxBranch, err := boxCurrentBranch(g, o.Box); err == nil && boxBranch != "" && boxBranch != branch {
-			return res, fmt.Errorf("refusing to sign %s: no branch was named, this checkout is on %s and the\n"+
-				"box is on %s, so which one this run means is a guess, and signing pushes what it guesses.\n"+
-				"  sand sign %s                  signs the branch the box is on\n"+
-				"  git switch %s && sand sign    follows the box here first\n"+
-				"--yes and --push do not cover this: they answer for a branch you named.",
-				branch, branch, boxBranch, boxBranch, boxBranch)
-		}
-	}
-
 	base := o.Remote + "/" + o.Base
 	res.Branch, res.Base = branch, base
 
@@ -207,7 +182,7 @@ func Sign(o SignOpts) (SignResult, error) {
 	// The diffstat is the cheapest thing that answers "what am I putting my name on".
 	fmt.Fprintf(o.Out, "\nWhat the signature attests to, %s..%s:\n", base, short(head))
 	if err := g.run("diff", "--stat", base+"..HEAD"); err != nil {
-		return res, err
+		return res, fmt.Errorf("showing the branch diffstat: %w", err)
 	}
 
 	// Before the recovery branch and before the prompt: a refusal is not something to make
@@ -224,8 +199,11 @@ func Sign(o SignOpts) (SignResult, error) {
 	}
 	if err := checkPreSigningLineage(g, dirty, o.Remote, o.Base, branch, head, o.Box); err != nil {
 		var le *lineageError
-		if !errors.As(err, &le) || o.DryRun ||
-			!confirm(answers, o.Out, "\nDrop the duplicated commit(s), replay the rest on the pushed branch, and continue?") {
+		if !errors.As(err, &le) || le == nil || o.DryRun {
+			return res, err
+		}
+		fmt.Fprintf(o.Out, "\n%s\n", le)
+		if !confirm(answers, o.Out, "\nDrop the duplicated commit(s), replay the rest on the pushed branch, and continue?") {
 			return res, err
 		}
 		head, commits, dirty, clean, err = repairLineage(g, o, le, branch, base, head)
@@ -457,7 +435,7 @@ func importBranch(g gitCmd, o SignOpts, branch string) error {
 		return fmt.Errorf("imported %s from %s but could not check it out: %w\n"+
 			"nothing was rewritten and the import is in FETCH_HEAD, so once whatever git named above is\n"+
 			"out of the way (an untracked file it would overwrite, usually):\n"+
-			"  git switch -C %s FETCH_HEAD && sand sign %s%s", branch, o.Box, err, branch, branch, worktreeArg())
+			"  git switch -C %s FETCH_HEAD && sand sign %s", branch, o.Box, err, branch, branch)
 	}
 	return nil
 }
@@ -474,7 +452,7 @@ func importFailed(g gitCmd, o SignOpts, branch string, fetchErr error) error {
 			"this run used; `ssh %s true` is the shortest thing that fails the same way", o.Box, branch, err, o.Box)
 	case head == "":
 		return fmt.Errorf("%s has no branch %s, and the box is where a branch is written, so there is\n"+
-			"nothing to sign. `sand status` lists what it does have; `sand new <issue>` is what creates\n"+
+			"nothing to sign. `sand status` lists what it does have; `sand new` is what creates\n"+
 			"one on both machines", o.Box, branch)
 	default:
 		return fmt.Errorf("importing %s from %s failed, and the box has it at %s, so this is neither the\n"+
@@ -507,7 +485,7 @@ func boxCurrentBranch(g gitCmd, box string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "ref: ")
 		if !ok {
 			continue
@@ -711,7 +689,7 @@ func checkBoxCanReceive(o SignOpts) error {
 	}
 
 	deny, dirty := "", 0
-	for _, line := range strings.Split(string(out), "\n") {
+	for line := range strings.SplitSeq(string(out), "\n") {
 		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
 		if !ok {
 			continue
@@ -792,6 +770,25 @@ func checkPreSigningLineage(g gitCmd, dirty []string, remote, base, branch, head
 		le.merged = le.merged || d.On == remoteBase
 	}
 
+	// A shared prefix does not account for later published commits. The box can replace
+	// those commits with changed content, so replay over the remote tip can conflict.
+	if g.refExists(remoteBranch) {
+		args := []string{"log", "--oneline", remoteBranch, "--not", head, remoteBase}
+		for _, d := range twins {
+			args = append(args, d.Twin)
+		}
+		unmatched, err := g.capture(args...)
+		if err != nil {
+			return fmt.Errorf("checking published history before repair: %w", err)
+		}
+		if unmatched != "" {
+			return fmt.Errorf("refusing to repair: %s has published commits without matching copies in %s:\n%s\n"+
+				"The box may have replaced published commits with changed content. A rebase over them can conflict or combine both versions.\n"+
+				"No rebase or push was attempted. Preserve the published history and commit the intended changes on top before signing again.\n"+
+				"  git diff %s %s", remoteBranch, branch, unmatched, remoteBranch, branch)
+		}
+	}
+
 	// A commit whose twin is on the base is already merged, so it has to go rather than move:
 	// rebasing onto the base drops it, since git skips what is upstream by patch id.
 	fix := fmt.Sprintf("  git rebase --onto %s %s %s", remoteBranch, short(le.boundary), branch)
@@ -805,7 +802,7 @@ func checkPreSigningLineage(g gitCmd, dirty []string, remote, base, branch, head
 		// which is the whole point of handing it over, and a signature hook here stops the
 		// recovery from being runnable at all.
 		fix += fmt.Sprintf("\n  git push --no-verify --force-with-lease=refs/heads/%s:%s %s %s\n"+
-			"  sand sign --push%s", branch, head, shellQuote(box), branch, worktreeArg())
+			"  sand sign --push", branch, head, shellQuote(box), branch)
 	}
 	where := remoteBranch
 	if le.merged {
@@ -949,7 +946,7 @@ func (g gitCmd) identitiesOf(shas []string) (map[string]string, error) {
 		return nil, err
 	}
 	byCommit := make(map[string]string, len(shas))
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		if sha, id, ok := strings.Cut(line, "\x00"); ok {
 			byCommit[sha] = id
 		}
@@ -966,7 +963,7 @@ func (g gitCmd) identities(ref string) (map[string][]string, error) {
 		return nil, err
 	}
 	byID := make(map[string][]string)
-	for _, line := range strings.Split(list, "\n") {
+	for line := range strings.SplitSeq(list, "\n") {
 		sha, id, ok := strings.Cut(line, "\x00")
 		if ok {
 			byID[id] = append(byID[id], sha)
@@ -1111,7 +1108,10 @@ func (g gitCmd) capture(args ...string) (string, error) {
 }
 
 func (g gitCmd) run(args ...string) error {
-	return g.stream(exec.Command("git", args...))
+	// These commands write into sand's output stream. Letting Git start a pager for a
+	// large log or diffstat can close that stream early and abort signing with SIGPIPE.
+	// sand owns the prompt that follows the output, so print it directly instead.
+	return g.stream(exec.Command("git", append([]string{"--no-pager"}, args...)...))
 }
 
 func (g gitCmd) stream(c *exec.Cmd) error {
@@ -1235,7 +1235,7 @@ func (g gitCmd) branchCommits(rev, base string) ([]branchCommit, error) {
 		return nil, err
 	}
 	var commits []branchCommit
-	for _, entry := range strings.Split(out, "\x00") {
+	for entry := range strings.SplitSeq(out, "\x00") {
 		sha, header, ok := strings.Cut(strings.TrimLeft(entry, "\n"), "\n")
 		if !ok || len(sha) < 40 { // the trailing NUL leaves an empty last entry
 			continue
@@ -1244,7 +1244,7 @@ func (g gitCmd) branchCommits(rev, base string) ([]branchCommit, error) {
 			SHA: sha, Signed: hasSignature(header),
 			Author: headerEmail(header, "author"), Committer: headerEmail(header, "committer"),
 		}
-		for _, line := range strings.Split(header, "\n") {
+		for line := range strings.SplitSeq(header, "\n") {
 			if line == "" {
 				break // end of the header; the message is next and is not one of these
 			}
@@ -1260,7 +1260,7 @@ func (g gitCmd) branchCommits(rev, base string) ([]branchCommit, error) {
 // headerEmail reads the address out of a commit header field ("author", "committer"). Header
 // only, like hasSignature: a message line beginning "author " is text, not an identity.
 func headerEmail(raw, field string) string {
-	for _, line := range strings.Split(raw, "\n") {
+	for line := range strings.SplitSeq(raw, "\n") {
 		if line == "" {
 			return ""
 		}
@@ -1281,7 +1281,7 @@ func headerEmail(raw, field string) string {
 // hasSignature looks only at the commit header, so a message quoting "gpgsig" cannot pass
 // for a signature.
 func hasSignature(raw string) bool {
-	for _, line := range strings.Split(raw, "\n") {
+	for line := range strings.SplitSeq(raw, "\n") {
 		if line == "" {
 			return false
 		}

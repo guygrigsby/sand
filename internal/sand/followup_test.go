@@ -9,7 +9,7 @@ import (
 
 func TestNewReviewCommentReopensSentThread(t *testing.T) {
 	base, _ := harness(t)
-	if err := runPull(nil); err != nil {
+	if err := runPull(pr42); err != nil {
 		t.Fatal(err)
 	}
 	p := filepath.Join(base, "o", "r", "pr-42", "c-2043881.md")
@@ -23,7 +23,7 @@ func TestNewReviewCommentReopensSentThread(t *testing.T) {
 	}
 	flagNoAgent, flagAgent, flagRepoDir = false, "true", t.TempDir()
 	output := captureStdout(t)
-	if err := runPull(nil); err != nil {
+	if err := runPull(pr42); err != nil {
 		t.Fatal(err)
 	}
 	got, err := Parse(read(t, p))

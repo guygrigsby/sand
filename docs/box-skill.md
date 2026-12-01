@@ -6,6 +6,10 @@ It is `go:embed`ed into the binary, which is why it lives in the package and not
 directory: the text travels with the tool, so it can never be a different version from the tool
 it describes.
 
+`internal/sand/run.sh` travels the same way for the same reason: it is embedded, and the Mac
+sends it on stdin with every agent run (`docs/review.md`), so the box never holds a copy that
+could be a different version from the binary starting the run.
+
 ## How it gets to the box
 
 Over ssh, out of the Mac's binary. The box runs no `sand`, so `sand new`, `sand comments pull`
@@ -76,6 +80,12 @@ the skill may have no checkout and no `make`.
 
 `sand skill install --dry-run` previews the local path and linking operation without writing
 the skill or creating harness links. The flag applies to both local and remote installation.
+
+A `--host` typed on the command line implies `--remote`. It once did not: `sand skill install
+--host ubuntu@box` wrote the Mac's own `~/.agents/skills` and reported success, with the host
+silently ignored. Only the flag implies it (`cmd.Flags().Changed("host")`); a host from the
+config file or `SAND_HOST` is there for every other command and does not turn a plain install
+on a machine that has the binary into a remote one.
 
 ## The rule
 

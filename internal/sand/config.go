@@ -18,7 +18,8 @@ type Config struct {
 	RemoteDir    string `yaml:"remote_dir"`    // base dir on the sandbox, ~ allowed
 	Harness      string `yaml:"harness"`       // agent CLI pull starts on the box: see harnesses
 	Model        string `yaml:"model"`         // model to pass it; empty means the harness's own default
-	BranchPrefix string `yaml:"branch_prefix"` // what `sand new` puts before <issue>-<title>
+	BranchPrefix string `yaml:"branch_prefix"` // what `sand new` puts before <key>-<summary>
+	JiraURL      string `yaml:"jira_url"`      // the Jira site a ticket PR's Fixes line links to
 }
 
 const (
@@ -47,6 +48,7 @@ func configDefaults() map[string]string {
 		"harness":       defaultHarness,
 		"model":         "",
 		"branch_prefix": "",
+		"jira_url":      "",
 	}
 }
 
@@ -155,8 +157,10 @@ var configDoc = map[string]string{
 		"# `pull --no-agent` starts nothing; `pull --agent '<cmd>'` runs something else once.",
 	"model": "model to run it with, in that harness's own spelling. Empty means the\n" +
 		"# harness's default.",
-	"branch_prefix": "what `sand new` puts before <issue>-<title>, and what `sand up` reads\n" +
-		"# the issue number back out of. Required; there is no default.",
+	"branch_prefix": "what `sand new` puts before <key>-<summary>, and what `sand up` reads\n" +
+		"# the ticket key back out of. Required; there is no default.",
+	"jira_url": "the Jira site tickets come from, as in https://<site>.atlassian.net. A ticket's\n" +
+		"# PR ends with `Fixes <jira_url>/browse/<key>`. Required by `sand new` for a Jira key.",
 }
 
 // configField is one settable key: its name in the file and the field behind it.

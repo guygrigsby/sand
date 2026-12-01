@@ -26,8 +26,8 @@ type remoteLock struct {
 	closed bool
 }
 
-func lockRemote(cfg Config, repo string) (*remoteLock, error) {
-	lock := agentLock(cfg.RemoteDir, repo)
+func lockRemote(cfg Config, co boxCheckout, repo string) (*remoteLock, error) {
+	lock := co.lock(cfg.RemoteDir, repo)
 	remote := fmt.Sprintf("command -v flock >/dev/null 2>&1 || exit %d; mkdir -p %s && exec flock -n -E %d %s sh -c %s",
 		exitNoFlock, remoteQuote(path.Dir(lock)), exitLocked, remoteQuote(lock),
 		shellQuote("printf 'locked\\n'; cat >/dev/null"))
@@ -53,7 +53,7 @@ func lockRemote(cfg Config, repo string) (*remoteLock, error) {
 		err := cmd.Wait()
 		switch exitCode(err) {
 		case exitLocked:
-			return nil, fmt.Errorf("an agent or another sand command is already working on %s:%s; let it finish before syncing files", cfg.Host, repo)
+			return nil, fmt.Errorf("an agent or another sand command is already working in %s:%s; let it finish, then run this again", cfg.Host, co.dir)
 		case exitNoFlock:
 			return nil, fmt.Errorf("cannot lock %s:%s: install util-linux on the box for flock", cfg.Host, repo)
 		}

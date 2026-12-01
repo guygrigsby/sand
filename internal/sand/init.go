@@ -75,8 +75,7 @@ func concurrently(checks ...func(*gaps)) []*gaps {
 	var wg sync.WaitGroup
 	for i, check := range checks {
 		found[i] = &gaps{}
-		wg.Add(1)
-		go func() { defer wg.Done(); check(found[i]) }()
+		wg.Go(func() { check(found[i]) })
 	}
 	wg.Wait()
 	return found
@@ -107,7 +106,7 @@ func Init(o InitOpts) error {
 	io.WriteString(o.Out, g.buf.String())
 
 	if len(g.items) == 0 {
-		fmt.Fprintf(o.Out, "\nReady. `sand new <issue>` starts one, `sand status` says where it is.\n")
+		fmt.Fprintf(o.Out, "\nReady. `sand new <tickets.csv>` starts work, `sand status` says where it is.\n")
 		return nil
 	}
 	fmt.Fprintf(o.Out, "\n%d thing(s) left, none of them this command's to do:\n", len(g.items))
@@ -375,7 +374,7 @@ func gpgSecretKeyIDs(want string) ([]string, error) {
 // this that can be wrong in a way a machine notices.
 func parseGPGColons(out string) []string {
 	var ids []string
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		f := strings.Split(strings.TrimSpace(line), ":")
 		switch {
 		case (f[0] == "sec" || f[0] == "ssb") && len(f) > 4 && f[4] != "":
@@ -471,14 +470,14 @@ func checkBox(g *gaps, cfg Config) {
 // checkBoxCheckout asks the box's checkout of this repo the one question that proves git can
 // talk to it at all, which is what the import at the top of every signing run needs.
 func checkBoxCheckout(g *gaps) {
-	boxURL, _, boxDir := thisRepoOnBox()
+	boxURL, _, co := thisRepoOnBox("")
 	if boxURL == "" {
 		return // not in a repo: checkThisCheckout says so, and once is enough
 	}
 	branch, err := boxCurrentBranch(gitCmd{out: io.Discard}, boxURL)
 	if err != nil {
 		g.gap(fmt.Sprintf("no git checkout at %s that git can read: %v", boxURL, firstLine(err.Error(), 200)),
-			fmt.Sprintf("on the box: git clone <url> %s", boxDir))
+			fmt.Sprintf("on the box: git clone <url> %s", co.dir))
 		return
 	}
 	g.ok("box has a checkout at %s, on %s", boxURL, cmp.Or(branch, "a detached HEAD"))
