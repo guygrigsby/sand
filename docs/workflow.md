@@ -231,7 +231,7 @@ each step, so a second dispatch over the same files does nothing:
 1. No `helper.md`: it checks that `from` is the ticket's agent, picks the helper, and starts it.
    The helper is the named agent, or the first agent of the asked tier other than the requester.
    It runs in the requester's worktree under that worktree's lock, at its own tier, with only read
-   tools enabled: `--allowedTools` reads and git inspection, `--disallowedTools` the editors, and no
+   tools enabled: `--allowedTools=` the read tools, `--disallowedTools=` the editors and the shell, and no
    bypassed permissions. A request it cannot serve gets a `response.md` saying why, so the
    requester always hears back.
 2. The helper's run has ended: its last result event becomes `response.md`.
@@ -243,6 +243,9 @@ each step, so a second dispatch over the same files does nothing:
   runs `~/.sand/bin/sand box dispatch` once, and the requester resumes with the answer as with any
   helper's. Agents ended turns with a question in prose before this, as APER-124 did, and nobody
   read it. The skill now tells them to ask the operator instead.
+- **Tool lists go in the one-value form, `--allowedTools=<list>`.** claude's tool flags take
+  every argument after them, so the spaced form read the prompt as one more tool, and every peer
+  review failed three seconds in with "Input must be provided". Helpers had the same argv.
 - **A helper changes nothing.** Otherwise two agents would commit over each other in one tree, which
   is what the lock exists to stop. A manipulated agent could also ask a stronger one to make its
   changes. The harness enforces it, not the prompt: `Read`, `Grep`, `Glob` and `LS`, and no shell.

@@ -44,7 +44,8 @@ const auditReportHead = "AUDIT REPORT"
 // helperTools are the only tools a helper has: it reads, and changes nothing. The harness
 // enforces it, rather than the prompt asking. No git command is in it: git diff, show, log and
 // status all take --output=<file>, which writes, and they run any diff driver the requester's
-// .git/config names.
+// .git/config names. They go as --allowedTools=<list>, never spaced: claude's tool flags take
+// every argument after them, and a spaced one ate the prompt that follows.
 const (
 	helperTools    = "Read,Grep,Glob,LS"
 	helperNotTools = "Edit,Write,NotebookEdit,Bash"
@@ -188,7 +189,7 @@ var branchChecks = []branchCheck{
 		argv: func(string) []string {
 			return append(append([]string(nil), peerReviewHarness...), "--model", string(tierOpus),
 				"--session-id", newSessionID(), "--permission-mode", "default",
-				"--allowedTools", helperTools, "--disallowedTools", helperNotTools)
+				"--allowedTools="+helperTools, "--disallowedTools="+helperNotTools)
 		},
 		prompt: peerReviewPrompt,
 		report: resultText,
@@ -559,7 +560,7 @@ func stepHelp(base string, repo Target, dir string, out io.Writer) error {
 	id := runID()
 	session := newSessionID()
 	argv := append(append([]string(nil), dispatchHarness...), "--model", string(helper.Tier), "--session-id", session,
-		"--permission-mode", "default", "--allowedTools", helperTools, "--disallowedTools", helperNotTools)
+		"--permission-mode", "default", "--allowedTools="+helperTools, "--disallowedTools="+helperNotTools)
 	run := AgentRun{
 		Dir: worktree, Lock: dispatchCheckout(worktree).lock(base, repo.Repo),
 		Command: argv, Prompt: helpPrompt(helper.Name, from, key, question),

@@ -77,11 +77,12 @@ func TestDispatchAnswersAHelpRequestAndResumesTheRequester(t *testing.T) {
 	}
 	waitForEnd(t, base, filepath.Join(req, "helper.md"))
 	first := read(t, calls)
-	for _, want := range []string{"--model opus", "--allowedTools", "--disallowedTools Edit,Write,NotebookEdit", "How do I refuse outbound calls?"} {
+	for _, want := range []string{"--model opus", "--allowedTools=", "--disallowedTools=Edit,Write,NotebookEdit", "How do I refuse outbound calls?"} {
 		if !strings.Contains(first, want) {
 			t.Errorf("the helper was not started with %q:\n%s", want, first)
 		}
 	}
+	noToolListBeforeThePrompt(t, first)
 	if strings.Contains(first, "bypassPermissions") {
 		t.Errorf("a helper must not bypass permissions:\n%s", first)
 	}
@@ -426,11 +427,12 @@ func TestDispatchPeerReviewsAfterTheAuditIsAnswered(t *testing.T) {
 	}
 	step("peer-review-run.md")
 	got := read(t, reviewCalls)
-	for _, want := range []string{"--model opus", "--allowedTools " + helperTools, "diff.patch"} {
+	for _, want := range []string{"--model opus", "--allowedTools=" + helperTools, "diff.patch"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the peer reviewer was not started with %q:\n%s", want, got)
 		}
 	}
+	noToolListBeforeThePrompt(t, got)
 	step("peer-review-resumed.md")
 	if r := read(t, filepath.Join(tdir, "peer-review.md")); !strings.Contains(r, "name the fix") {
 		t.Errorf("peer-review.md:\n%s", r)
@@ -473,5 +475,18 @@ func TestDispatchTellsTheMacOfAnOperatorsQuestionOnce(t *testing.T) {
 	}
 	if e.Type != "question.asked" || e.Ticket != "PLAT-1" || e.Help != "shedu-4" {
 		t.Errorf("event %+v", e)
+	}
+}
+
+// noToolListBeforeThePrompt fails on claude's tool flags in their spaced form. They take a list
+// (`<tools...>`), so the prompt after `--disallowedTools Edit,...` was read as one more tool and
+// claude got none: every peer review failed in 3 s with "Input must be provided". The one-value
+// form, `--disallowedTools=<list>`, cannot take the prompt.
+func noToolListBeforeThePrompt(t *testing.T, calls string) {
+	t.Helper()
+	for _, f := range []string{"--allowedTools ", "--disallowedTools "} {
+		if strings.Contains(calls, f) {
+			t.Errorf("%q takes the arguments after it, the prompt among them:\n%s", strings.TrimSpace(f), calls)
+		}
 	}
 }
