@@ -99,6 +99,11 @@ stale, the same reason the skill comes from the Mac's binary.
   working, which is what one Ctrl-C did to three agents at once. Now a tail that stops with no
   end recorded asks systemd first. An active unit gets exit 123 and nothing on disk, and only an
   inactive one with no end after a short wait is lost.
+- **A ticket's run carries its key in systemd**, `Environment=SAND_TICKET=<key>`, set when the unit
+  is created, and read with `systemctl --user show -p Environment`. The run board finds an
+  assignment's running units this way to stop them on a withdrawal. `run.md` says the same thing,
+  but the agent can rewrite it and slip out of a withdrawal, while a unit's properties are
+  systemd's. `run.sh` checks the key's shape too, because systemd splits that value on spaces.
 - **sand gives the harness its session id** (`--session-id`, both harnesses take one), so a run can
   be resumed by what `run.md` says, whatever the harness printed. An `--agent` command has none.
 - **`follow` waits on the run's end, not the agent's exit.** A tail that stopped when the agent

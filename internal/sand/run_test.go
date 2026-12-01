@@ -134,7 +134,7 @@ func TestRunScriptUnderRealSystemd(t *testing.T) {
 		c.Stdin = strings.NewReader(runScript)
 		return c
 	}
-	if out, err := script("start", unit, dir, run, filepath.Join(dir, "lock"), "sh", "-c", "echo real; exit 3").CombinedOutput(); err != nil {
+	if out, err := script("start", unit, dir, run, filepath.Join(dir, "lock"), "-", "sh", "-c", "echo real; exit 3").CombinedOutput(); err != nil {
 		t.Fatalf("start: %v\n%s", err, out)
 	}
 	out, err := script("follow", unit, run).Output()
@@ -172,7 +172,7 @@ func TestFollowKilledWhileTheRunGoesOnRecordsNothing(t *testing.T) {
 	}
 	// An agent prints all the time, which is what makes tail write into the closed pipe and die.
 	agent := "while :; do echo working; sleep 0.05; done"
-	if out, err := script("start", r.Unit, r.Dir, r.RunDir, r.Lock, "sh", "-c", agent).CombinedOutput(); err != nil {
+	if out, err := script("start", r.Unit, r.Dir, r.RunDir, r.Lock, "-", "sh", "-c", agent).CombinedOutput(); err != nil {
 		t.Fatalf("start: %v\n%s", err, out)
 	}
 	t.Cleanup(func() { _ = exec.Command("systemctl", "--user", "stop", r.Unit).Run() })
@@ -190,5 +190,25 @@ func TestFollowKilledWhileTheRunGoesOnRecordsNothing(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	if end, err := os.ReadFile(filepath.Join(r.RunDir, "end.md")); err == nil {
 		t.Errorf("follow recorded an end for a run still going:\n%s", end)
+	}
+}
+
+// The run board finds an assignment's runs to stop them on a withdrawal. run.md is the agent's
+// to rewrite, so the ticket is a property of the unit itself, which only systemd holds.
+func TestRunUnitCarriesItsTicketInSystemd(t *testing.T) {
+	if exec.Command("systemctl", "--user", "show-environment").Run() != nil {
+		t.Skip("no systemd user manager here")
+	}
+	dir := t.TempDir()
+	unit := "sand-test-" + runID()
+	c := exec.Command("sh", "-s", "--", "start", unit, dir, filepath.Join(dir, "run"), filepath.Join(dir, "lock"), "PLAT-7", "sleep", "30")
+	c.Stdin = strings.NewReader(runScript)
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("start: %v\n%s", err, out)
+	}
+	t.Cleanup(func() { _ = exec.Command("systemctl", "--user", "stop", unit).Run() })
+	env, err := exec.Command("systemctl", "--user", "show", "-p", "Environment", "--value", unit).Output()
+	if err != nil || !strings.Contains(string(env), "SAND_TICKET=PLAT-7") {
+		t.Errorf("the unit's environment does not name its ticket: %q %v", env, err)
 	}
 }

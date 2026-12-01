@@ -145,7 +145,7 @@ Built (`internal/sand/run.sh`, `RunAgent`).
 | `session` | string | The session id sand gave the harness. Empty means the run came from an `--agent` command, which sand cannot resume |
 | `unit` | string | The systemd unit, `sand-<repo>-<id>` |
 | `checkout` | string | The box checkout the run works in |
-| `ticket` | string | The assignment's ticket key. Not yet written: phase 2 adds it, and a run with none belongs to no assignment |
+| `ticket` | string | The assignment's ticket key; a run with none belongs to no assignment. A copy for reading: the agent can rewrite run.md, so the unit's own `Environment=SAND_TICKET=<key>`, held by systemd, is what says which assignment a running unit works |
 | `startedAt` | Timestamp | |
 | `prompt` | string | The prompt, verbatim, as the body |
 

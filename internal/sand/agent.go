@@ -7,6 +7,7 @@ package sand
 
 import (
 	"bufio"
+	"cmp"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -119,7 +120,8 @@ func RunAgent(r AgentRun) error {
 	if err := writeRunFile(r); err != nil {
 		return err
 	}
-	start := []string{"sh -s -- start", shellQuote(r.Unit), remoteQuote(r.Dir), remoteQuote(r.RunDir), remoteQuote(r.Lock)}
+	start := []string{"sh -s -- start", shellQuote(r.Unit), remoteQuote(r.Dir), remoteQuote(r.RunDir), remoteQuote(r.Lock),
+		shellQuote(cmp.Or(r.Ticket, "-"))}
 	for _, a := range append(append([]string(nil), r.Command...), r.Prompt) {
 		start = append(start, shellQuote(a))
 	}

@@ -1,7 +1,8 @@
 # run.sh runs an agent on the box as a systemd --user unit. The Mac sends it on stdin with every
 # call (`sh -s -- <verb> ...`), so the box has nothing installed and nothing to go stale.
 #
-#   start <unit> <checkout> <run dir> <lock> <argv...>   start the run, return at once
+#   start <unit> <checkout> <run dir> <lock> <ticket> <argv...>   start the run, return at once
+#                                                        (ticket is a Jira key, or - for none)
 #   follow <unit> <run dir>                              print the log until the run ends
 #
 # Exit codes are the contract with the Mac (agent.go): 111 lock taken, 112 no checkout, 113 no
@@ -15,8 +16,8 @@ shift
 
 case $verb in
 start)
-	unit=$1 dir=$2 run=$3 lock=$4
-	shift 4
+	unit=$1 dir=$2 run=$3 lock=$4 ticket=$5
+	shift 5
 	command -v flock >/dev/null 2>&1 || { echo "sand: no flock on $(hostname); install util-linux" >&2; exit 113; }
 	command -v systemd-run >/dev/null 2>&1 || { echo "sand: no systemd-run on $(hostname)" >&2; exit 115; }
 	command -v "$1" >/dev/null 2>&1 || { echo "sand: $1 is not on PATH over ssh on $(hostname) (PATH=$PATH)" >&2; exit 114; }
@@ -40,7 +41,17 @@ printf -- '---\noutcome: %s\nexit_code: %s\nended_at: %s\nevidence: "result=%s c
 mv "$r/end.md.new" "$r/end.md"
 END
 	systemctl --user show-environment >/dev/null 2>&1 || { echo "sand: no systemd user manager on $(hostname); loginctl enable-linger $(id -un)" >&2; exit 115; }
+	# The ticket is a property of the unit, which only systemd holds: run.md is the agent's to
+	# rewrite, and the run board finds an assignment's runs to stop them on a withdrawal.
+	case $ticket in
+	-) ;;
+	*[!A-Z0-9-]* | [!A-Z]* | *[!0-9]) echo "sand: $ticket is not a ticket key" >&2; exit 2 ;;
+	esac
+	props=
+	[ "$ticket" != - ] && props="Environment=SAND_TICKET=$ticket"
 	exec systemd-run --user --quiet --collect --unit="$unit" \
+		--description="sand $unit${props:+ ($ticket)}" \
+		${props:+-p "$props"} \
 		-p WorkingDirectory="$dir" \
 		-p StandardOutput=append:"$run/log" -p StandardError=append:"$run/log" \
 		-p "ExecStopPost=/bin/sh \"$run/end.sh\" \"$run\"" \
