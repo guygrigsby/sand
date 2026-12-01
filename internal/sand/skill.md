@@ -31,6 +31,9 @@ things follow, and both are on you:
   stops the round with a named file rather than halfway through. Untracked files do not count, so
   a build artifact is not a problem. Nothing else about receiving the push is yours to arrange:
   `receive.denyCurrentBranch` is set from the Mac when it is missing.
+- **In a repo whose operator pushes `main` straight (`push_main` on the Mac), `main` is a branch
+  like any other:** commit there when that is what you were asked. In every other repo, never
+  commit to `main`.
 - **Stay on the branch you were given, and say which one it is when you report.** With no PR
   named, every Mac command works on the branches the box's checkouts have out, so the branch
   this checkout is on is the work the Mac signs, pushes and opens. A checkout left on some other

@@ -221,7 +221,7 @@ func runPRCreate(cmd *cobra.Command) error {
 	}
 	var without []boxBranch
 	for _, b := range branches {
-		if !b.hasPR {
+		if !b.hasPR && !b.main {
 			without = append(without, b)
 		}
 	}
@@ -320,6 +320,13 @@ func runUp(cmd *cobra.Command, args []string) error {
 		return runUpTarget(cmd, args, nil)
 	}
 	return eachBoxBranch(cmd, func(b boxBranch) error {
+		if b.main {
+			// A repo that takes no PRs: sign what is past the remote and fast-forward it.
+			if err := signBranch(cmd, b.target.Branch, flagYes, true, !flagDryRun); err != nil {
+				return err
+			}
+			return ensurePushed(b.target.Branch)
+		}
 		if b.hasPR {
 			return runUpTarget(cmd, b.prArgs(), nil)
 		}
@@ -563,11 +570,19 @@ func signCmd() *cobra.Command {
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
-				return signBranch(cmd, args[0], flagYes)
+				main := false
+				if cfg, err := Resolve(flagHost, flagRemoteDir); err == nil && args[0] == flagBase {
+					if repo, err := currentRepo(); err == nil {
+						main = pushesMain(cfg, repo)
+					}
+				}
+				return signBranch(cmd, args[0], flagYes, main, flagPush)
 			}
-			// --yes answers for branches the operator has a PR for. One without is one the box put
-			// forward, so its diffstat is shown and asked about whatever the flag says.
-			return eachBoxBranch(cmd, func(b boxBranch) error { return signBranch(cmd, b.target.Branch, flagYes && b.hasPR) })
+			// --yes answers for branches the operator has a PR for, or opted into with push_main.
+			// Any other is one the box put forward, so its diffstat is asked about whatever it says.
+			return eachBoxBranch(cmd, func(b boxBranch) error {
+				return signBranch(cmd, b.target.Branch, flagYes && (b.hasPR || b.main), b.main, flagPush)
+			})
 		},
 	}
 	c.Flags().StringVar(&flagRemote, "remote", "origin", "remote to compare against and push to")
@@ -581,14 +596,15 @@ func signCmd() *cobra.Command {
 }
 
 // signBranch signs one named branch, in the local checkout that has it or a temporary one.
-func signBranch(cmd *cobra.Command, branch string, yes bool) error {
+func signBranch(cmd *cobra.Command, branch string, yes, main, push bool) error {
 	boxURL, boxHost, co := thisRepoOnBox(branch)
 	_, err := signWorktree(SignOpts{
 		Branch:            branch,
 		Remote:            flagRemote,
 		Base:              flagBase,
 		Yes:               yes,
-		Push:              flagPush,
+		Push:              push,
+		Main:              main,
 		DryRun:            flagDryRun,
 		In:                cmd.InOrStdin(),
 		Out:               cmd.OutOrStdout(),

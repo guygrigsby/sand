@@ -24,10 +24,14 @@ import (
 type boxBranch struct {
 	target Target // Branch always; Number, Title, URL and HeadSHA only when hasPR
 	hasPR  bool
+	main   bool  // the base itself, in a repo listed in push_main: signed and pushed straight
 	err    error // why this branch cannot be acted on at all, listed as its failure
 }
 
 func (b boxBranch) label() string {
+	if b.main {
+		return b.target.Branch + " (straight to GitHub)"
+	}
 	if b.hasPR {
 		return fmt.Sprintf("#%d %s", b.target.Number, b.target.Branch)
 	}
@@ -41,6 +45,16 @@ func (b boxBranch) prArgs() []string { return []string{strconv.Itoa(b.target.Num
 // the Mac, so `--tags` or a refspec reported as a branch would be read as an option or a mapping.
 func validBranch(name string) bool {
 	return exec.Command("git", "check-ref-format", "--branch", name).Run() == nil
+}
+
+// pushesMain reports whether the operator listed repo in push_main.
+func pushesMain(cfg Config, repo Target) bool {
+	for r := range strings.SplitSeq(cfg.PushMain, ",") {
+		if strings.EqualFold(strings.TrimSpace(r), repo.Slug()) {
+			return true
+		}
+	}
+	return false
 }
 
 func isProtected(branch string) bool {
@@ -83,7 +97,8 @@ func boxBranches(cfg Config) ([]boxBranch, error) {
 	var out []boxBranch
 	var idle []string
 	for _, wt := range checkouts {
-		if wt.branch == "" || isProtected(wt.branch) {
+		onMain := wt.branch != "" && wt.branch == cmp.Or(flagBase, "main") && pushesMain(cfg, repo)
+		if wt.branch == "" || isProtected(wt.branch) && !onMain {
 			idle = append(idle, fmt.Sprintf("  %s: %s", wt.dir, cmp.Or(wt.branch, "detached HEAD")))
 			continue
 		}
@@ -91,7 +106,7 @@ func boxBranches(cfg Config) ([]boxBranch, error) {
 			warn(fmt.Sprintf("%s:%s has %q out, which is not a valid branch name; skipped", cfg.Host, wt.dir, wt.branch))
 			continue
 		}
-		b := boxBranch{target: repo}
+		b := boxBranch{target: repo, main: onMain}
 		b.target.Branch = wt.branch
 		var numbers []string
 		for _, pr := range prs {

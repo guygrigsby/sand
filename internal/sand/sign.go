@@ -51,6 +51,10 @@ type SignOpts struct {
 	// AllowOtherAuthors signs commits whose author or committer is not this machine's git
 	// identity. Off by default: see checkSigningIdentity.
 	AllowOtherAuthors bool
+
+	// Main allows the branch to be the base itself, for a repo the operator listed in push_main.
+	// Only its commits not yet on the remote are signed, and the push is a fast forward.
+	Main bool
 }
 
 // SignResult is what a run did. `up` reports it step by step, and a caller can tell an
@@ -96,7 +100,9 @@ func Sign(o SignOpts) (SignResult, error) {
 			return res, fmt.Errorf("detached HEAD: name the branch to sign")
 		}
 	}
-	if protectedBranches[branch] || strings.HasPrefix(branch, "release/") {
+	// The base is the one protected branch that may be signed, and only when the operator opted
+	// the repo in: what gets rewritten is then the commits past the remote, which nobody has.
+	if (protectedBranches[branch] || strings.HasPrefix(branch, "release/")) && !(o.Main && branch == o.Base) {
 		return res, fmt.Errorf("refusing to rewrite protected branch %s", branch)
 	}
 	if err := checkInProgress(gitDir); err != nil {
@@ -338,6 +344,10 @@ func publish(g gitCmd, o SignOpts, answers *bufio.Reader, res *SignResult, branc
 			return nil
 		case exec.Command("git", "merge-base", "--is-ancestor", remoteBefore, head).Run() != nil &&
 			exec.Command("git", "merge-base", "--is-ancestor", remoteBefore, imported).Run() != nil:
+			if o.Main && branch == o.Base {
+				return fmt.Errorf("refusing to push %s: %s moved to %s, which the box's %s does not contain. "+
+					"Merge it on the box, then run this again; %s is never forced", branch, ref, short(remoteBefore), branch, branch)
+			}
 			return fmt.Errorf("refusing to push: %s at %s holds commits absent from both the imported and signed branch; nothing was pushed\n  git log --oneline %s --not %s",
 				ref, short(remoteBefore), ref, branch)
 		}
@@ -353,6 +363,20 @@ func publish(g gitCmd, o SignOpts, answers *bufio.Reader, res *SignResult, branc
 			fmt.Fprintf(o.Out, "  git push --no-verify --force-with-lease %s %s   # and the box, or it keeps building on %s\n",
 				o.Box, branch, short(imported))
 		}
+		return nil
+	}
+	if o.Main && branch == o.Base {
+		// A fast forward or nothing: the base is never forced. git refuses a push that is not one,
+		// and the check here says why before it tries.
+		if remoteBefore != "" && exec.Command("git", "merge-base", "--is-ancestor", remoteBefore, head).Run() != nil {
+			return fmt.Errorf("refusing to push %s: %s moved to %s, which the signed head does not contain. "+
+				"Merge it on the box, then run this again", branch, ref, short(remoteBefore))
+		}
+		if err := g.run("push", o.Remote, head+":refs/heads/"+branch); err != nil {
+			return err
+		}
+		res.Pushed = true
+		res.BoxAligned = alignBox(g, o, branch, imported, head)
 		return nil
 	}
 	lease := "--force-with-lease=refs/heads/" + branch + ":" + remoteBefore

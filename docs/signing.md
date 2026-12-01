@@ -173,6 +173,13 @@ in its local worktree or a temporary checkout, so the Mac checkout keeps its bra
   outlived the tool that needed it, because naming the branch and the three places it is not
   beats a failed fetch of a typo. The name has to resolve locally, on `<remote>`, or on the box,
   and an unreachable box does not count as evidence against it.
+- **`main` is signed only for a repo in `push_main`, and only past the remote.** For a personal
+  repo that takes no PRs (this one), the box commits on `main` and `sand up` publishes it. The
+  commits signed are those not yet on `origin/main`, which nobody has, so rewriting them moves no
+  published hash. The push is a plain one, so git refuses anything but a fast forward. If GitHub's
+  `main` has moved, the run stops and says to merge on the box; the lease-guarded force push that
+  feature branches get is never used on `main`. Every other repo's `main` is still refused, as are
+  the other protected branches.
 - **Refusals come before the rewrite:** protected branch (`main`, `master`, `develop`, `trunk`,
   `release/*`), a rebase/merge/cherry-pick in progress, a dirty tree, a branch the box cannot
   hand over, a missing base ref, no common history.

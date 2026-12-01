@@ -311,6 +311,10 @@ nor consumes the draft.
 
 ## The whole Mac side: `sand up [pr]`
 
+For a repo in `push_main`, a box checkout on `main` is one more branch to `up`. Its commits past
+`origin/main` are signed and fast-forwarded, with no PR, no audit and no replies. That is for a
+personal repo that takes no PRs; `docs/signing.md` has why `main` is safe to sign only that way.
+
 One command for everything the Mac owes a review round, in the only order that is safe, each
 step verified before the next runs and printed so a watching human can check it:
 
