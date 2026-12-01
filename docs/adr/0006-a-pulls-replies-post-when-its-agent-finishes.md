@@ -23,8 +23,15 @@ nothing prompted.
 
 ## Consequences
 
-- Replies an agent drafts go out under Guy's name without his reading them first. The skill tells
-  agents so: a reply is final when written.
+- Replies an agent drafts go out under Guy's name without his reading them first, with the
+  commits the agent made. The skill tells agents so: a reply is final when written.
+- "Finished" is read from the run's `end.md`, a box file. A GLM-5.3 review pointed out an agent
+  can forge it, stop its unit and have its commits and replies go out early. That buys the agent
+  nothing it lacked: the pull agent already writes the commits and the replies that post. The
+  trust is in the agent, given when Guy said yes to this; the record only keeps a reply nobody
+  pulled from going out.
+- A post that fails is tried on the next two sweeps before it is left to `sand up`, so one blip
+  does not lose the replies.
 - A pull started before this, or from another Mac, still waits for `sand up`.
 
 ## Alternatives considered

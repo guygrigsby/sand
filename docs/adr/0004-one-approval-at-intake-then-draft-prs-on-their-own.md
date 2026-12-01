@@ -38,7 +38,10 @@ an open PR it posted box-drafted replies, and the title shown could change befor
 - From the drop to the draft PR, Guy clicks once per upload.
 - A ticket an agent invents never reaches GitHub: it is not in the ledger.
 - What Guy approves is the ticket, not the code. The audit and the peer review read the code
-  before it publishes, and the PR is a draft.
+  before it publishes, and the PR is a draft. That reading is evidence against a careless agent,
+  not a gate against a hostile one: `checkAudit` checks files the box writes, and the box's own
+  dispatcher starts those runs, so the Mac has no record of its own to check them against. A
+  GLM-5.3 review said so. The intake dialog is the one gate.
 - The ledger lives on one Mac: tickets assigned from another Mac need Up once.
 
 ## Alternatives considered

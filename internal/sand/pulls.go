@@ -14,8 +14,13 @@ import (
 	"strings"
 )
 
+// postTries is how many sweeps try to post one pull before it is left to `sand up`.
+const postTries = 3
+
 // recordPull notes on the Mac that it started run for repo's PR.
-func recordPull(repo string, pr int, run string) error {
+func recordPull(repo string, pr int, run string) error { return writePull(repo, pr, run, 0) }
+
+func writePull(repo string, pr int, run string, tries int) error {
 	p, err := statePath("pulls", repo, strconv.Itoa(pr))
 	if err != nil {
 		return err
@@ -23,17 +28,31 @@ func recordPull(repo string, pr int, run string) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(p, []byte(run+"\n"), 0o600)
+	return os.WriteFile(p, fmt.Appendf(nil, "%s %d\n", run, tries), 0o600)
 }
 
 // pullRun is the run the Mac last started for repo's PR, if it is waiting to be posted.
 func pullRun(repo string, pr int) (string, bool) {
+	run, _, ok := pullRecord(repo, pr)
+	return run, ok
+}
+
+// pullRecord is a pull's run and how many posts of it have failed.
+func pullRecord(repo string, pr int) (string, int, bool) {
 	p, err := statePath("pulls", repo, strconv.Itoa(pr))
 	if err != nil {
-		return "", false
+		return "", 0, false
 	}
 	b, err := os.ReadFile(p)
-	return strings.TrimSpace(string(b)), err == nil
+	f := strings.Fields(string(b))
+	if err != nil || len(f) == 0 {
+		return "", 0, false
+	}
+	tries := 0
+	if len(f) > 1 {
+		tries, _ = strconv.Atoi(f[1])
+	}
+	return f[0], tries, true
 }
 
 // postPulls runs up once for each recorded pull of repo whose run has finished, which posts the
@@ -50,7 +69,7 @@ func postPulls(cfg Config, slug string, show func(title, msg string) error, log 
 		if err != nil || pr <= 0 {
 			continue
 		}
-		run, _ := pullRun(slug, pr)
+		run, tries, _ := pullRecord(slug, pr)
 		if !runIDRe.MatchString(run) {
 			os.Remove(filepath.Join(filepath.Dir(dir), e.Name()))
 			continue
@@ -71,7 +90,11 @@ func postPulls(cfg Config, slug string, show func(title, msg string) error, log 
 				continue
 			}
 			if err := upPR(checkout, pr); err != nil {
-				show(slug, fmt.Sprintf("#%d: its agent finished, but posting its replies failed; `sand up %d` says why", pr, pr))
+				if tries+1 < postTries {
+					writePull(slug, pr, run, tries+1) // the next sweep tries again
+					continue
+				}
+				show(slug, fmt.Sprintf("#%d: its agent finished, but posting its replies failed %d times; `sand up %d` says why", pr, postTries, pr))
 			} else {
 				show(slug, fmt.Sprintf("#%d: its agent finished and its replies are posted", pr))
 			}

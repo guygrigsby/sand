@@ -63,3 +63,28 @@ func TestFinishedPullsArePostedOnce(t *testing.T) {
 		t.Error("kept a pull whose agent failed")
 	}
 }
+
+// A post that fails, a blip in ssh or GitHub's rate limit, keeps the pull for the next sweep, three
+// tries in all, so honest replies are not lost to one failure.
+func TestAFailedPostIsTriedAgain(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	cfg := Config{RemoteDir: base, Checkouts: "o/r=/mac/r"}
+	id := "20261201-100000-aaaaaa"
+	os.MkdirAll(filepath.Join(base, "o", "r", "runs", id), 0o755)
+	os.WriteFile(filepath.Join(base, "o", "r", "runs", id, "end.md"), []byte("---\noutcome: finished\n---\n"), 0o644)
+	recordPull("o/r", 42, id)
+	tries := 0
+	saved := upPR
+	upPR = func(string, int) error { tries++; return errors.New("secondary rate limit") }
+	t.Cleanup(func() { upPR = saved })
+	for range 5 {
+		postPulls(cfg, "o/r", func(string, string) error { return nil }, &strings.Builder{})
+	}
+	if tries != 3 {
+		t.Errorf("tried %d times, want 3", tries)
+	}
+	if _, ok := pullRun("o/r", 42); ok {
+		t.Error("kept the pull after its last try")
+	}
+}
