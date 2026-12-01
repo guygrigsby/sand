@@ -68,57 +68,62 @@ func publishBox(t *testing.T) string {
 	return base
 }
 
-// The run board's Up is a request: the Mac re-reads the ticket, asks the operator in a dialog,
-// and runs up only on Approve, in the repo's checkout. Either way the box hears what happened.
-func TestPublishRunsUpOnlyOnApprove(t *testing.T) {
-	for _, approve := range []bool{false, true} {
+// Up for a ticket this Mac never approved asks, by ticket, and Approve records it: the sweep
+// publishes it, not the dialog. Decline says so on the box. Neither runs up.
+func TestUpAsksToApproveAnUnapprovedTicket(t *testing.T) {
+	for _, yes := range []bool{false, true} {
 		base := publishBox(t)
-		mac := t.TempDir()
-		cfg := Config{RemoteDir: base, Checkouts: "o/r=" + mac}
-		var asked, ran []string
-		savedAsk, savedUp := approvePublish, publishUp
-		approvePublish = func(repo, key, title string) (bool, error) { asked = append(asked, key+" "+title); return approve, nil }
-		publishUp = func(dir, key string) (string, error) {
-			ran = append(ran, dir+" "+key)
-			return "https://github.com/o/r/pull/9", nil
-		}
-		t.Cleanup(func() { approvePublish, publishUp = savedAsk, savedUp })
+		t.Setenv("XDG_STATE_HOME", t.TempDir())
+		cfg := Config{RemoteDir: base, Checkouts: "o/r=" + t.TempDir()}
+		var asked []string
+		savedAsk, savedUp := askOperator, publishUp
+		askOperator = func(msg string) (bool, error) { asked = append(asked, msg); return yes, nil }
+		publishUp = func(string, string) (string, error) { t.Error("the dialog ran up"); return "", nil }
+		t.Cleanup(func() { askOperator, publishUp = savedAsk, savedUp })
 		e := Event{Type: "publish.requested", Repo: "o/r", Ticket: "PLAT-7"}
 		if err := handleEvent(cfg, e, func(string, string) error { return nil }, &publishAsks{}); err != nil {
 			t.Fatal(err)
 		}
-		if len(asked) != 1 || asked[0] != "PLAT-7 Fix it" {
-			t.Errorf("approve=%v: asked %q", approve, asked)
+		if len(asked) != 1 || !strings.Contains(asked[0], "Approve PLAT-7 in o/r") {
+			t.Errorf("yes=%v: asked %q", yes, asked)
 		}
-		record := read(t, filepath.Join(base, "o", "r", "tickets", "PLAT-7", "publish.md"))
-		switch {
-		case approve && (len(ran) != 1 || ran[0] != mac+" PLAT-7" || !strings.Contains(record, "outcome: opened") || !strings.Contains(record, "pull/9")):
-			t.Errorf("approved: ran %q, publish.md %q", ran, record)
-		case !approve && (len(ran) != 0 || !strings.Contains(record, "outcome: declined")):
-			t.Errorf("declined: ran %q, publish.md %q", ran, record)
+		if isApproved("o/r", "PLAT-7") != yes {
+			t.Errorf("yes=%v: approved is %v", yes, !yes)
+		}
+		if !yes && !strings.Contains(read(t, filepath.Join(base, "o", "r", "tickets", "PLAT-7", "publish.md")), "outcome: declined") {
+			t.Error("a decline was not recorded")
 		}
 	}
 }
 
-// A request for a ticket with nothing to publish, or one asked about a moment ago, opens no
-// dialog: any agent can write the request.
-func TestPublishAsksOnlyForAFinishedTicketAndNotTwice(t *testing.T) {
+// Up for an approved ticket asks nothing: it sets aside a publish that failed, so the next
+// sweep tries again. Any agent can write the request, so dialogs are rationed, and a ticket
+// that is not live gets none.
+func TestUpAsksOnlyWhatItMustAndNotTwice(t *testing.T) {
 	base := publishBox(t)
-	os.MkdirAll(filepath.Join(base, "o", "r", "tickets", "PLAT-8"), 0o755)
-	os.WriteFile(filepath.Join(base, "o", "r", "tickets", "PLAT-8", "ticket.md"), []byte("---\nkey: PLAT-8\n---\n"), 0o644)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	for _, k := range []string{"PLAT-5", "PLAT-8"} {
+		os.MkdirAll(filepath.Join(base, "o", "r", "tickets", k), 0o755)
+		os.WriteFile(filepath.Join(base, "o", "r", "tickets", k, "ticket.md"), []byte("---\nkey: "+k+"\n---\n"), 0o644)
+	}
+	failed := filepath.Join(base, "o", "r", "tickets", "PLAT-5", "publish.md")
+	os.WriteFile(failed, []byte("---\noutcome: failed\n---\n"), 0o644)
+	approve("o/r", "PLAT-5")
 	cfg := Config{RemoteDir: base, Checkouts: "o/r=" + t.TempDir()}
-	asks := 0
-	savedAsk, savedUp := approvePublish, publishUp
-	approvePublish = func(string, string, string) (bool, error) { asks++; return false, nil }
-	publishUp = func(string, string) (string, error) { t.Error("ran up"); return "", nil }
-	t.Cleanup(func() { approvePublish, publishUp = savedAsk, savedUp })
+	var asked []string
+	saved := askOperator
+	askOperator = func(msg string) (bool, error) { asked = append(asked, msg); return false, nil }
+	t.Cleanup(func() { askOperator = saved })
 	a := &publishAsks{}
-	for _, key := range []string{"PLAT-8", "PLAT-9", "PLAT-7", "PLAT-7"} {
+	for _, key := range []string{"PLAT-5", "PLAT-8", "PLAT-9", "PLAT-7", "PLAT-7"} {
 		if err := handleEvent(cfg, Event{Type: "publish.requested", Repo: "o/r", Ticket: key}, func(string, string) error { return nil }, a); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if asks != 1 {
-		t.Errorf("%d dialogs, want 1: PLAT-7's first request", asks)
+	if len(asked) != 2 || !strings.Contains(asked[0], "PLAT-8") || !strings.Contains(asked[1], "PLAT-7") {
+		t.Errorf("asked %q, want PLAT-8 and PLAT-7 once each", asked)
+	}
+	if _, err := os.Stat(failed); err == nil {
+		t.Error("the failed publish of an approved ticket was not set aside")
 	}
 }

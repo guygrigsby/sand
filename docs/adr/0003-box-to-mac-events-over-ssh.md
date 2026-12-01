@@ -1,6 +1,6 @@
 # ADR 0003: The box tells the Mac what happened, over the Mac's ssh, and the Mac decides
 
-- **Status:** Accepted
+- **Status:** Accepted; decision 4 replaced by ADR 0004
 - **Date:** 2026-12-01
 - **Change size:** medium
 

@@ -17,6 +17,7 @@
 | Audit | The GLM-5.3 pass over a finished branch for bugs and security, written to `tickets/<key>/audit.md`. | Sand |
 | Peer review | The Opus pass over a finished branch after its audit is answered, the way a teammate reads a PR, written to `tickets/<key>/peer-review.md`. | Sand |
 | Branch check | An audit or a peer review: a read-only pass whose findings the branch's agent answers before the PR opens. | Sand |
+| Approval | The operator's yes to a ticket running to its draft PR, given at intake or from Up, recorded on the Mac under `~/.local/state/sand/approved/`. Only approved tickets publish on their own. | Sand |
 | Event | A fact the box tells the Mac (`run.ended`, `question.asked`, `inbox.waiting`, `publish.requested`), spooled under `events/` until the Mac acks it. Never a command. | Sand |
 | Run | One harness process the box supervises for an assignment: the first work, a review round, a CI round or a description. | Sand |
 | Run end | The fact that a run stopped, and how: finished, failed, stopped or lost. | Sand |

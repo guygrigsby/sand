@@ -2,13 +2,16 @@ package sand
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 // Jira's export: columns in its own order, headers repeated, a BOM, multi-line descriptions.
@@ -144,6 +147,10 @@ echo "Jira: body" > "$d/pr-description.md"
 	}
 	if _, err := os.Stat(filepath.Join(base, "o", "r", "tickets", "PLAT-9", "pr-title.txt")); err == nil {
 		t.Error("worked a ticket that was already assigned")
+	}
+	// Assigning is the operator approving: those two may now publish on their own.
+	if !isApproved("o/r", "PLAT-1") || !isApproved("o/r", "PLAT-2") || isApproved("o/r", "PLAT-9") {
+		t.Error("the assigned tickets, and only those, should be approved on the Mac")
 	}
 }
 
@@ -643,24 +650,30 @@ func TestNumericTaskKeys(t *testing.T) {
 // and ended.
 func auditDone(t *testing.T, base, key string) {
 	t.Helper()
+	// Run ids of the key's own, so two tickets on one box do not share their evidence.
+	id := func(stamp string) string {
+		return fmt.Sprintf("%s-%06x", stamp, crc32.ChecksumIEEE([]byte(key+stamp))&0xffffff)
+	}
+	r1, r2, r3, r4 := id("20261201-110000"), id("20261201-120000"), id("20261201-130000"), id("20261201-140000")
 	tdir := filepath.Join(base, "o", "r", "tickets", key)
-	run := filepath.Join(base, "o", "r", "runs", "20261201-120000-bbbbbb")
-	audit := filepath.Join(base, "o", "r", "runs", "20261201-110000-cccccc")
+	run := filepath.Join(base, "o", "r", "runs", r2)
+	audit := filepath.Join(base, "o", "r", "runs", r1)
 	for p, body := range map[string]string{
-		filepath.Join(tdir, "audit.md"):         "---\noutcome: done\nrun: 20261201-110000-cccccc\n---\n\nNo findings.\n",
-		filepath.Join(tdir, "audit-resumed.md"): "---\nrun: 20261201-120000-bbbbbb\n---\n",
+		filepath.Join(tdir, "audit.md"):         "---\noutcome: done\nrun: " + r1 + "\n---\n\nNo findings.\n",
+		filepath.Join(tdir, "audit-resumed.md"): "---\nrun: " + r2 + "\n---\n",
 		filepath.Join(audit, "run.md"):          "---\nkind: audit\nticket: " + key + "\n---\n",
 		filepath.Join(audit, "log"):             "AUDIT REPORT\nNo findings.\n",
 		filepath.Join(audit, "end.md"):          "---\noutcome: finished\n---\n",
 		filepath.Join(run, "run.md"):            "---\nkind: resume\nticket: " + key + "\n---\n",
 		filepath.Join(run, "end.md"):            "---\noutcome: finished\n---\n",
 		// The peer review after it, answered too.
-		filepath.Join(tdir, "peer-review.md"):                                     "---\noutcome: done\nrun: 20261201-130000-dddddd\n---\n\nNo findings.\n",
-		filepath.Join(tdir, "peer-review-resumed.md"):                             "---\nrun: 20261201-140000-eeeeee\n---\n",
-		filepath.Join(base, "o", "r", "runs", "20261201-130000-dddddd", "run.md"): "---\nkind: peer-review\nticket: " + key + "\n---\n",
-		filepath.Join(base, "o", "r", "runs", "20261201-130000-dddddd", "log"):    `{"type":"result","result":"PEER REVIEW\nNo findings."}` + "\n",
-		filepath.Join(base, "o", "r", "runs", "20261201-140000-eeeeee", "run.md"): "---\nkind: resume\nticket: " + key + "\n---\n",
-		filepath.Join(base, "o", "r", "runs", "20261201-140000-eeeeee", "end.md"): "---\noutcome: finished\n---\n",
+		filepath.Join(tdir, "peer-review.md"):               "---\noutcome: done\nrun: " + r3 + "\n---\n\nNo findings.\n",
+		filepath.Join(tdir, "peer-review-resumed.md"):       "---\nrun: " + r4 + "\n---\n",
+		filepath.Join(base, "o", "r", "runs", r3, "run.md"): "---\nkind: peer-review\nticket: " + key + "\n---\n",
+		filepath.Join(base, "o", "r", "runs", r3, "log"):    `{"type":"result","result":"PEER REVIEW\nNo findings."}` + "\n",
+		filepath.Join(base, "o", "r", "runs", r3, "end.md"): "---\noutcome: finished\n---\n",
+		filepath.Join(base, "o", "r", "runs", r4, "run.md"): "---\nkind: resume\nticket: " + key + "\n---\n",
+		filepath.Join(base, "o", "r", "runs", r4, "end.md"): "---\noutcome: finished\n---\n",
 	} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
@@ -772,7 +785,8 @@ func TestUpStartsTheAuditItIsWaitingFor(t *testing.T) {
 func TestCheckAuditTreatsAFailedResumeAsNotAnswered(t *testing.T) {
 	base, _ := harness(t)
 	auditDone(t, base, "PLAT-1")
-	end := filepath.Join(base, "o", "r", "runs", "20261201-120000-bbbbbb", "end.md")
+	resumed := frontMatterValue(read(t, filepath.Join(base, "o", "r", "tickets", "PLAT-1", "audit-resumed.md")), "run")
+	end := filepath.Join(base, "o", "r", "runs", resumed, "end.md")
 	if err := os.WriteFile(end, []byte("---\noutcome: failed\nexit_code: 1\n---\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -813,5 +827,31 @@ func TestUpOpensATicketsDraftPRWithoutAsking(t *testing.T) {
 	}
 	if log := read(t, ghLog); !strings.Contains(log, "--head\n"+branch+"\n") || !strings.Contains(log, "\n--draft\n") {
 		t.Errorf("did not open the ticket's draft PR without being asked:\n%s\n%s", log, out())
+	}
+}
+
+// With --dialog, as sand watch runs it, the question is a macOS dialog listing the tickets, and
+// the terminal is never read: nobody is at it.
+func TestNewFromInboxAsksInADialog(t *testing.T) {
+	base, _ := harness(t)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	inbox := filepath.Join(base, "o", "r", "inbox")
+	os.MkdirAll(inbox, 0o755)
+	name := "20261201-100000-a.csv"
+	os.WriteFile(filepath.Join(inbox, name), []byte("Issue key,Summary\nPLAT-1,Fix the leak\n"), 0o644)
+	var asked string
+	saved := askOperator
+	askOperator = func(msg string) (bool, error) { asked = msg; return false, nil }
+	flagInbox, flagDialog = true, true
+	t.Cleanup(func() { askOperator, flagInbox, flagDialog = saved, false, false })
+	captureStdout(t)
+	if err := runNew(nil, iotest.ErrReader(errors.New("read the terminal"))); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(asked, "PLAT-1") || !strings.Contains(asked, "Fix the leak") {
+		t.Errorf("the dialog said %q", asked)
+	}
+	if got := read(t, filepath.Join(inbox, "rejected", name+".error")); !strings.Contains(got, "declined") {
+		t.Errorf("declined in the dialog, the file was not rejected: %q", got)
 	}
 }

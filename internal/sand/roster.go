@@ -154,6 +154,9 @@ func confirmTickets(cfg Config, tickets []Ticket, answers *bufio.Reader, out io.
 	if flagDryRun {
 		return nil
 	}
+	if flagDialog {
+		return dialogTickets(tickets, tiers)
+	}
 	for {
 		fmt.Fprint(out, "Assign them and start their agents? [y/N, or y <key>=<tier> to change one] ")
 		line, readErr := answers.ReadString('\n')
@@ -174,4 +177,30 @@ func confirmTickets(cfg Config, tickets []Ticket, answers *bufio.Reader, out io.
 		}
 		return got
 	}
+}
+
+// dialogTickets asks about a batch in one macOS dialog: the tickets, each with its tier, and
+// that each runs to its draft PR with no further question. The text is the CSV's, made plain.
+func dialogTickets(tickets []Ticket, tiers []triaged) map[string]triaged {
+	var msg strings.Builder
+	fmt.Fprintf(&msg, "Assign %d ticket(s)? Each runs to its draft PR with no further question.\n", len(tickets))
+	for i, t := range tickets {
+		if i == 12 {
+			fmt.Fprintf(&msg, "\nand %d more", len(tickets)-i)
+			break
+		}
+		fmt.Fprintf(&msg, "\n%s  %s → %s", t.Key, plainLine(t.Summary), tiers[i].tier)
+	}
+	ok, err := askOperator(msg.String())
+	if err != nil {
+		warn(err.Error())
+	}
+	if !ok {
+		return nil
+	}
+	got := map[string]triaged{}
+	for i, t := range tickets {
+		got[t.Key] = tiers[i]
+	}
+	return got
 }

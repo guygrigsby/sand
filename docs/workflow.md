@@ -287,14 +287,13 @@ next, and deletes a file when the Mac answers `ack <id>`, so nothing is lost whi
 `sand watch` is the Mac's end: one ssh, re-opened with backoff from a second up to five minutes
 when it drops, with keepalives so a dead link is noticed. It installs the box's sand first, so both
 ends speak one version. `sand watch install` makes it a launchd agent that starts at login and
-restarts when it dies, logging to `~/Library/Logs/sand-watch.log`. For now it only notifies:
+restarts when it dies, logging to `~/Library/Logs/sand-watch.log`. Per event:
 
 - `question.asked`: the ticket and the agent, so the operator opens the run board, once the box
   shows the request is there and unanswered.
 - `run.ended`: re-read from the run's `end.md` and `run.md`, and shown only when the run did not
   finish. Five runs a ticket would make every success noise.
-- `inbox.waiting`, once the file is in the inbox: `sand new --inbox`, which asks about every
-  ticket, so watch does not take it for the operator.
+- `inbox.waiting`: nothing of its own. It starts a sweep, and the sweep takes the upload.
 - `publish.requested`, the run board's Up: see below.
 
 It also sweeps for merged tickets (above, under tickets) in the repos the `checkouts` config
@@ -303,17 +302,35 @@ each ticket costs a gh call. It sweeps on connecting, after every event and ever
 A minute at least passes between sweeps, so a burst of events costs GitHub one sweep a minute.
 A ticket it had to leave is reported once per watch process.
 
-**Up on the run board is a request, and the dialog is the answer.** Watch checks the ticket on the
-box first: live, not merged, with a `pr-description.md`. Then a macOS dialog asks "Sign, push and
-open the draft PR for KEY in owner/repo?" with the PR's title, Decline the default, and a decline
-after ten minutes unanswered. On Approve it runs `sand up --ticket KEY --yes` in the repo's Mac
-checkout, from the `checkouts` config, and writes `tickets/<key>/publish.md` back: `outcome:
-opened` with the PR, `declined`, or `failed` with the end of up's output. `--yes` is honest
-there because the operator just approved that ticket by name. The dialog is the gate because it
-is the one thing no agent on the box can press: trusting the click itself would hand the box the
-autonomy on the Mac that ADR 0003 exists to deny. Dialogs are rationed, one per ticket in ten
-minutes and six an hour, since any agent can write the request. While one is open, watch reads
-no other events; they wait in the spool.
+**From the drop to the draft PR, the operator clicks once** (ADR 0004). The sweep does three things:
+
+1. **It cleans merged tickets** (above).
+2. **It takes uploads.** When a repo in `checkouts` has an upload waiting, the sweep runs `sand new
+   --inbox --dialog`: triage, then one macOS dialog listing the tickets and their tiers, Decline
+   the default, and a decline after ten minutes unanswered. Approve assigns them all.
+3. **It publishes.** For each approved, live ticket with a PR description and no `publish.md`,
+   once `checkAudit` passes and GitHub has no open PR for its branch, it runs `sand up --ticket
+   KEY --yes` in the repo's Mac checkout and writes `tickets/<key>/publish.md`: `opened` with the
+   PR, or `failed` with the end of up's output.
+
+- **The gate is at intake, and it is recorded on the Mac.** Every ticket `sand new` assigns, from
+  the prompt or the dialog, gets a file under `~/.local/state/sand/approved/<owner>/<repo>/<KEY>`.
+  Only those publish on their own. Every agent on the box can write the inbox and the events, so
+  with no gate anywhere an agent's CSV would end as code signed with the operator's key on
+  GitHub. A ticket an agent invents is not in the ledger and never publishes.
+- **What the operator approves is the ticket, not the code.** The audit and the peer review read
+  the code before it publishes, and the PR is a draft. A dialog at publish was tried first: a
+  GLM-5.3 review found Approve did more than it said. On a ticket with an open PR it also posted
+  box-drafted replies, and the title it showed could change before the PR opened.
+- **The automatic path only opens PRs.** A branch with an open PR is left to `sand up` by hand,
+  the command that posts replies.
+- **A publish that failed is not retried on its own.** A missing `jira_url` would otherwise fail
+  every minute. Up on the run board sets the `publish.md` aside, and the next sweep tries again.
+- **Up approves what intake did not.** For a ticket assigned before the ledger, or from another
+  Mac, Up asks in a dialog whether to approve that ticket, by key. Approve records it, and the
+  sweep publishes it. Dialogs are rationed, one per ticket in ten minutes and six an hour, since
+  any agent can write the request. While one is open, watch reads no other events; they wait in
+  the spool.
 
 An event is acked after it is handled, and not when handling fails, so an ssh blip while
 re-reading a run means it comes again on the next connection rather than never.

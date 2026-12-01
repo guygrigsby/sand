@@ -18,7 +18,7 @@ for a one-line change. This file is the index and the rules that hold whatever y
 | [docs/config.md](docs/config.md) | the config keys, precedence, and how `config init` / `set` render the file. |
 | [docs/box-skill.md](docs/box-skill.md) | `internal/sand/skill.md`, the harness table, and how the skill and the dispatcher's binary reach the box. |
 | [docs/development.md](docs/development.md) | `make check`, how the tests fake `gh` and the box, and how a release is cut. |
-| [docs/specs/language.md](docs/specs/language.md), [docs/specs/tickets.md](docs/specs/tickets.md), [docs/adr/](docs/adr/) | the words sand uses, and the ticket-to-draft-PR design: assignments, runs and named agents on the box. Proposed, not built yet. |
+| [docs/specs/language.md](docs/specs/language.md), [docs/specs/tickets.md](docs/specs/tickets.md), [docs/adr/](docs/adr/) | the words sand uses, and the ticket-to-draft-PR design: assignments, runs, named agents, the events feed and the approval at intake. |
 
 `README.md` is the coworker-facing version: what to install, what to run, what it refuses to do.
 Keep it true when behaviour changes, but the reasons belong in `docs/`.

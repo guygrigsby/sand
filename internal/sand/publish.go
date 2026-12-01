@@ -86,39 +86,43 @@ func (a *publishAsks) due(key string) bool {
 	return true
 }
 
-// publishTicket answers a publish.requested: the ticket must be live and finished on the box,
-// the operator approves it on the Mac, and then up runs for it. publish.md on the box says how
-// it ended, for the run board.
+// publishTicket answers the run board's Up. An approved ticket publishes on its own on the next
+// sweep, which every event starts, so Up only sets aside a publish that failed or was declined,
+// for the sweep to try again. A ticket assigned before approvals existed is asked about, by
+// name: Approve records it, and the sweep does the rest. The dialog approves the ticket, never
+// a title the box could change before the PR opens.
 func publishTicket(cfg Config, e Event, show func(title, msg string) error, asks *publishAsks) error {
 	td := path.Join(cfg.RemoteDir, e.Repo, "tickets", e.Ticket)
 	q := remoteQuote(td)
 	out, err := readBox(cfg, "td="+q+`; [ -f "$td/ticket.md" ] && [ ! -e "$td/withdrawn.md" ] && [ ! -e "$td/merged.md" ] && `+
-		`[ -f "$td/pr-description.md" ] && { echo ready; head -c 200 "$td/pr-title.txt" 2>/dev/null; }; true`)
+		`{ echo live; sed -n '2,/^---$/s/^outcome: //p' "$td/publish.md" 2>/dev/null; }; true`)
 	if err != nil {
 		return fmt.Errorf("reading ticket %s: %w", e.Ticket, err)
 	}
-	ready, title, _ := strings.Cut(out, "\n")
-	if ready != "ready" || !asks.due(e.Repo+" "+e.Ticket) {
+	live, published, _ := strings.Cut(strings.TrimSpace(out), "\n")
+	if live != "live" {
 		return nil
 	}
-	dir, err := checkoutFor(cfg, e.Repo)
-	if err != nil {
+	if isApproved(e.Repo, e.Ticket) {
+		if published == "failed" || published == "declined" {
+			return boxShell(cfg.Host, "mv "+q+"/publish.md "+q+"/publish."+published+"-"+time.Now().UTC().Format("20060102-150405")+".md").Run()
+		}
+		return nil
+	}
+	if !asks.due(e.Repo + " " + e.Ticket) {
+		return nil
+	}
+	if _, err := checkoutFor(cfg, e.Repo); err != nil {
 		return show(e.Repo, fmt.Sprintf("%s: the run board asked for its PR, and %v", e.Ticket, err))
 	}
-	ok, err := approvePublish(e.Repo, e.Ticket, plainLine(title))
+	ok, err := askOperator(fmt.Sprintf("Approve %s in %s? Its draft PR opens on its own once its checks are answered.", e.Ticket, e.Repo))
 	if err != nil {
 		return err
 	}
 	if !ok {
 		return writePublishRecord(cfg, td, "declined", "", "")
 	}
-	url, err := publishUp(dir, e.Ticket)
-	if err != nil {
-		show(e.Repo, fmt.Sprintf("%s: sand up failed; the run board has why", e.Ticket))
-		return writePublishRecord(cfg, td, "failed", "", err.Error())
-	}
-	show(e.Repo, fmt.Sprintf("%s: up done %s", e.Ticket, url))
-	return writePublishRecord(cfg, td, "opened", url, "")
+	return approve(e.Repo, e.Ticket)
 }
 
 // plainLine is the first line of box text, printable characters only and short enough for a
@@ -156,13 +160,12 @@ func writePublishRecord(cfg Config, td, outcome, url, why string) error {
 	return nil
 }
 
-// approvePublish asks the operator in a macOS dialog, defaulting to Decline, and gives up as a
-// decline after ten minutes. The box's words go in as an argument, never inside the script.
-var approvePublish = func(repo, key, title string) (bool, error) {
+// askOperator asks the operator a yes or no in a macOS dialog, defaulting to Decline, and gives up
+// as a decline after ten minutes. The words go in as an argument, never inside the script.
+var askOperator = func(msg string) (bool, error) {
 	if runtime.GOOS != "darwin" {
-		return false, fmt.Errorf("the publish dialog is macOS's; run sand up --ticket %s by hand", key)
+		return false, fmt.Errorf("the dialog is macOS's, and this is %s", runtime.GOOS)
 	}
-	msg := fmt.Sprintf("Sign, push and open the draft PR for %s in %s?\n\n%s", key, repo, title)
 	var stderr bytes.Buffer
 	cmd := exec.Command("osascript", "-e", "on run argv", "-e",
 		`set r to display dialog (item 1 of argv) with title "sand" buttons {"Decline", "Approve"} default button "Decline" cancel button "Decline" giving up after 600`,
@@ -173,13 +176,13 @@ var approvePublish = func(repo, key, title string) (bool, error) {
 		if strings.Contains(stderr.String(), "-128") { // the cancel button: Decline
 			return false, nil
 		}
-		return false, fmt.Errorf("the publish dialog: %w (%s)", err, strings.TrimSpace(stderr.String()))
+		return false, fmt.Errorf("the dialog: %w (%s)", err, strings.TrimSpace(stderr.String()))
 	}
 	return strings.TrimSpace(string(out)) == "Approve", nil
 }
 
-// publishUp runs this sand's up for one ticket in its checkout. --yes because the operator just
-// approved this ticket by name.
+// publishUp runs this sand's up for one ticket in its checkout. --yes because the operator
+// approved this ticket by name, at intake or from Up.
 var publishUp = func(dir, key string) (string, error) {
 	self, err := os.Executable()
 	if err != nil {

@@ -95,7 +95,7 @@ Give Jira tickets to agents from the Mac:
     sand new --inbox              # every repo's CSVs uploaded from the run board, from anywhere
     sand new                      # one ticket, typed or pasted at the prompt
     sand dispatch                 # run the box's dispatcher once: help requests and audits
-    sand watch install            # at login: notices, merged cleanup, the run board's Up
+    sand watch install            # at login: uploads, draft PRs, merged cleanup, notices
     sand up --ticket APER-108     # up for one ticket's branch, as the run board's Up does
 
 Before you are asked, a quick Haiku pass proposes each ticket's model (`opus`, `sonnet` or
@@ -103,7 +103,8 @@ Before you are asked, a quick Haiku pass proposes each ticket's model (`opus`, `
 `<you>/<key>-<summary>`, a `tickets/<key>/ticket.md` and an agent named after one of the
 creatures of Daevabad (djinn, ifrit, marid). A CSV lists its tickets and asks before
 anything starts. Every agent starts at once and keeps going if you close the session. When one finishes
-it writes a PR description, and `sand up` opens it as a draft PR. A key already assigned is
+it writes a PR description, its audit and peer review run, and then, with `sand watch` running,
+its draft PR opens on its own. Without watch, `sand up` opens it. A key already assigned is
 skipped. The CSV needs `Issue key` and `Summary` columns, and reads `Description` when there is one.
 
 The `<you>` is `branch_prefix`, which is required and asked for by `sand init` and `sand config init`. It is how `sand up` finds the ticket for a branch with no PR yet.

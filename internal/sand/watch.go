@@ -118,16 +118,16 @@ const (
 	sweepGap   = time.Minute
 )
 
-// sweepOnSignal sweeps for merged tickets when signalled, and every sweepEvery regardless.
-func sweepOnSignal(cfg Config, sweep <-chan struct{}, n *notices, log io.Writer) {
+// sweepOnSignal sweeps when asked, and every sweepEvery regardless.
+func sweepOnSignal(cfg Config, asked <-chan struct{}, n *notices, log io.Writer) {
 	seen := map[string]bool{}
 	tick := time.NewTicker(sweepEvery)
 	for {
 		select {
-		case <-sweep:
+		case <-asked:
 		case <-tick.C:
 		}
-		sweepMerged(cfg, seen, n.show, log)
+		sweep(cfg, seen, n, log)
 		time.Sleep(sweepGap)
 	}
 }
@@ -218,9 +218,7 @@ func handleEvent(cfg Config, e Event, show func(title, msg string) error, asks *
 	case "publish.requested":
 		return publishTicket(cfg, e, show, asks)
 	case "inbox.waiting":
-		if ok, err := boxHolds(cfg, "[ -f "+remoteQuote(path.Join(dir, "inbox", e.File))+" ]"); !ok {
-			return err
-		}
+		return nil // every event starts a sweep, and the sweep takes uploads (ADR 0004)
 	}
 	return show(e.Repo, eventNotice(e))
 }
@@ -296,8 +294,6 @@ func eventNotice(e Event) string {
 	case "question.asked":
 		agent, _, _ := strings.Cut(e.Help, "-")
 		return fmt.Sprintf("%s: %s has a question for you, on the run board", e.Ticket, agent)
-	case "inbox.waiting":
-		return fmt.Sprintf("%s is waiting: sand new --inbox", e.File)
 	}
 	return e.Type
 }
