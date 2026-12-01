@@ -209,6 +209,33 @@ opens each as a draft PR. The model and its decisions: `docs/specs/tickets.md`, 
 
 - **The prefix is config, and it is required.** It was `guy/`, written into both the branch `new` made and `issueNumberFromBranch`, which is the one thing in here that could not work for a second person: their `sand new` named a branch after somebody else, and then their `sand up` could not find the issue number in a branch they had named themselves. Defaulting it to `$USER` made the same break quieter: one Mac branched as `guygrigsby/...` while the branches were actually `guy/...`, and `up` could not read its own handoff. So `init` asks, `new` refuses an unset prefix, `up` treats no branch as an issue's without one, and one implementation reads and writes it (`branchPrefix`), so the name `new` creates is by construction the name `up` parses.
 
+## Help between agents: `sand box dispatch`
+
+An agent stuck on a question writes `help/<id>/request.md` under its repo's sand directory: from,
+to (an agent's name or a tier) and its ticket, then the question. Then it ends its turn. Every run
+ending starts `sand box dispatch` on the box through the run's ExecStopPost, so the next step needs
+no clock and no Mac. Dispatch takes one lock and moves each request one step, leaving a marker for
+each step, so a second dispatch over the same files does nothing:
+
+1. No `helper.md`: it checks that `from` is the ticket's agent, picks the helper, and starts it.
+   The helper is the named agent, or the first agent of the asked tier other than the requester.
+   It runs in the requester's worktree under that worktree's lock, at its own tier, with only read
+   tools enabled: `--allowedTools` reads and git inspection, `--disallowedTools` the editors, and no
+   bypassed permissions. A request it cannot serve gets a `response.md` saying why, so the
+   requester always hears back.
+2. The helper's run has ended: its last result event becomes `response.md`.
+3. Then it resumes the requester's own session with the answer: `--resume`, the requester's tier,
+   its worktree. `resumed.md` records that run.
+
+- **A helper changes nothing.** Otherwise two agents would commit over each other in one tree, which
+  is what the lock exists to stop. A manipulated agent could also ask a stronger one to make its
+  changes. The harness enforces it, not the prompt.
+- **The requester ends its turn rather than waiting.** A headless agent polling for a file burns
+  tokens and holds the worktree's lock, which the helper needs. Resuming the session by the id sand
+  gave it costs nothing while the helper works.
+- **A request that arrives while the requester still runs waits.** The helper cannot take the lock,
+  so the step is left for the dispatch that the requester's own end starts.
+
 ## Creating a PR: `sand pr create`
 
 `pr create` closes the gap between finished code on the box and prose GitHub can open. It starts one agent for every box branch with no open PR and commits over the base, all at once, each in its branch's checkout under that checkout's lock. Each reads the full branch diff and commit history and uses the voice skill's `pr-description` register: `~/.claude/voice/rules.md`, `~/.claude/voice/voice.md` and matching corpus samples. A branch named for an issue also gets its existing `issue.md`; other branches need no issue. The agent writes a one-line `pr-title.txt` and byte-preserved GitHub Markdown to `pr-description.md` under `issue-<n>/` for an issue's branch, else `pr-draft/<branch>/`. That second directory used to be one `pr-draft/` per repo, which two branches without issues would have overwritten for each other. Code fences need no transport encoding or parsing because the body stays a file through `gh pr create --body-file`.

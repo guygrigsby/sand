@@ -39,6 +39,14 @@ esac
 printf -- '---\noutcome: %s\nexit_code: %s\nended_at: %s\nevidence: "result=%s code=%s status=%s"\n---\n' \
 	"$o" "$c" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$SERVICE_RESULT" "$EXIT_CODE" "$EXIT_STATUS" >"$r/end.md.new"
 mv "$r/end.md.new" "$r/end.md"
+# Every run ending is the event the next step waits on, so the box's sand dispatches now: help
+# requests and audits move without a clock or the Mac (ADR 0002). Its own unit, so this hook
+# returns at once. <base>/<owner>/<repo>/runs/<id> is where this run lives.
+b=$(cd "$r/../../../.." && pwd)
+if [ -x "$HOME/.sand/bin/sand" ]; then
+	systemd-run --user --quiet --collect --unit="sand-dispatch-$(date +%s%N)" \
+		-- "$HOME/.sand/bin/sand" box dispatch --remote-dir "$b" >/dev/null 2>&1 || true
+fi
 END
 	systemctl --user show-environment >/dev/null 2>&1 || { echo "sand: no systemd user manager on $(hostname); loginctl enable-linger $(id -un)" >&2; exit 115; }
 	# The ticket is a property of the unit, which only systemd holds: run.md is the agent's to

@@ -291,3 +291,23 @@ func TestSkillInstallHostFlagMeansTheBox(t *testing.T) {
 		t.Fatalf("--host did not select the remote install:\n%s", out.String())
 	}
 }
+
+// The skill tells agents who they can ask for help, so its roster table has to be the roster.
+func TestSkillListsTheRoster(t *testing.T) {
+	for _, a := range roster {
+		if !strings.Contains(string(skillDoc), a.Name) {
+			t.Errorf("the skill does not name %s", a.Name)
+		}
+	}
+	for _, tier := range []Tier{tierOpus, tierSonnet, tierHaiku} {
+		var names []string
+		for _, a := range roster {
+			if a.Tier == tier {
+				names = append(names, a.Name)
+			}
+		}
+		if row := "| " + string(tier) + " | " + strings.Join(names, ", ") + " |"; !strings.Contains(string(skillDoc), row) {
+			t.Errorf("the skill's %s row is not %q", tier, row)
+		}
+	}
+}

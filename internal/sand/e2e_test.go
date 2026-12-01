@@ -110,6 +110,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 u=$FAKE_SYSTEMD/$unit
+wd=${wd:-$HOME} out=${out:-/dev/null}
 mkdir -p "$u"
 echo active > "$u/state"
 (
