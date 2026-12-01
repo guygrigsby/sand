@@ -111,6 +111,16 @@ var runScript string
 // thinks a run has stalled re-runs it, which is exactly what every message in this tool tells
 // them to do. The unit holds the lock for its whole life, so a run nobody watches still holds it.
 func RunAgent(r AgentRun) error {
+	if err := startRun(r); err != nil {
+		return err
+	}
+	fmt.Fprintf(r.Out, "running on %s as %s; Ctrl-C stops watching, not the agent "+
+		"(log: %s/log; to stop it: ssh %s systemctl --user stop %s)\n", r.Host, r.Unit, r.RunDir, r.Host, r.Unit)
+	return followRun(r)
+}
+
+// startRun records the run and starts its unit, returning once systemd has it.
+func startRun(r AgentRun) error {
 	if len(r.Command) == 0 {
 		return fmt.Errorf("no agent command: set the harness with `sand config set harness <name>`")
 	}
@@ -125,7 +135,7 @@ func RunAgent(r AgentRun) error {
 	for _, a := range append(append([]string(nil), r.Command...), r.Prompt) {
 		start = append(start, shellQuote(a))
 	}
-	cmd := exec.Command(sshBin(), r.Host, strings.Join(start, " "))
+	cmd := boxShell(r.Host, strings.Join(start, " "))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(runScript), r.Out, r.Out
 	if err := cmd.Run(); err != nil {
 		if exitCode(err) == 255 {
@@ -134,10 +144,12 @@ func RunAgent(r AgentRun) error {
 		}
 		return runError(r, err)
 	}
-	fmt.Fprintf(r.Out, "running on %s as %s; Ctrl-C stops watching, not the agent "+
-		"(log: %s/log; to stop it: ssh %s systemctl --user stop %s)\n", r.Host, r.Unit, r.RunDir, r.Host, r.Unit)
+	return nil
+}
 
-	follow := exec.Command(sshBin(), r.Host, "sh -s -- follow "+shellQuote(r.Unit)+" "+remoteQuote(r.RunDir))
+// followRun streams a started run's log until its unit ends.
+func followRun(r AgentRun) error {
+	follow := boxShell(r.Host, "sh -s -- follow "+shellQuote(r.Unit)+" "+remoteQuote(r.RunDir))
 	follow.Stdin, follow.Stderr = strings.NewReader(runScript), r.Out
 	stdout, err := follow.StdoutPipe()
 	if err != nil {

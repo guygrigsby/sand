@@ -105,6 +105,15 @@ func sshBin() string {
 	return "ssh"
 }
 
+// boxShell runs one shell line on the box: over ssh from the Mac, or here when host is empty,
+// which is sand box dispatch running on the box itself. The same lines work both ways.
+func boxShell(host, line string) *exec.Cmd {
+	if host == "" {
+		return exec.Command("sh", "-c", line)
+	}
+	return exec.Command(sshBin(), host, line)
+}
+
 // boxDirty is the probe line that answers whether a push can land in the box's checkout:
 // tracked files with uncommitted changes, which is what receive.denyCurrentBranch=updateInstead
 // refuses rather than overwrite. Untracked files are left out on purpose, a stray build artifact
@@ -144,7 +153,7 @@ func sendDir(host, localDir, remoteDir string) error {
 	// and `*.md` globs match. The delete is for the boxes that already collected a pile of them;
 	// nothing sand writes starts with "._", and it must not fail a transfer that succeeded.
 	tar.Env = append(os.Environ(), "COPYFILE_DISABLE=1")
-	ssh := exec.Command(sshBin(), host, fmt.Sprintf("mkdir -p %s && tar xzf - -C %s && { find %s -name '._*' -type f -delete || true; }", q, q, q))
+	ssh := boxShell(host, fmt.Sprintf("mkdir -p %s && tar xzf - -C %s && { find %s -name '._*' -type f -delete || true; }", q, q, q))
 
 	pipe, err := tar.StdoutPipe()
 	if err != nil {
