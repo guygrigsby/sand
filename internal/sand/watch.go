@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -60,10 +61,12 @@ var watchBackoff = []time.Duration{time.Second, 5 * time.Minute}
 func runWatch(cfg Config, log io.Writer) error {
 	boxText := &capWriter{w: log, left: 10 << 20}
 	n := &notices{per: 10, window: time.Hour, notify: notify, log: boxText}
+	sweep := make(chan struct{}, 1)
+	go sweepOnSignal(cfg, sweep, n, log)
 	wait := watchBackoff[0]
 	for {
 		start := time.Now()
-		err := watchOnce(cfg, log, boxText, n)
+		err := watchOnce(cfg, log, boxText, n, sweep)
 		if time.Since(start) > time.Minute {
 			wait = watchBackoff[0]
 		}
@@ -75,7 +78,7 @@ func runWatch(cfg Config, log io.Writer) error {
 
 // watchOnce is one connection. The box's sand is installed first, so the box speaks this
 // version's protocol.
-func watchOnce(cfg Config, log, boxText io.Writer, n *notices) error {
+func watchOnce(cfg Config, log, boxText io.Writer, n *notices, sweep chan<- struct{}) error {
 	if _, err := installBoxBinary(cfg, log); err != nil {
 		return err
 	}
@@ -94,12 +97,46 @@ func watchOnce(cfg Config, log, boxText io.Writer, n *notices) error {
 		return err
 	}
 	fmt.Fprintf(log, "%s: watching %s\n", time.Now().Format(time.RFC3339), cfg.Host)
-	werr := watchBox(events, acks, boxText, func(e Event) error { return handleEvent(cfg, e, n.show) })
+	signal(sweep)
+	werr := watchBox(events, acks, boxText, func(e Event) error {
+		signal(sweep)
+		return handleEvent(cfg, e, n.show)
+	})
 	acks.Close()
 	if err := cmd.Wait(); err != nil {
 		return err
 	}
 	return werr
+}
+
+// sweepEvery is how often watch asks GitHub for merges with no event to prompt it: GitHub cannot
+// reach the Mac, so a clock is the only sensor there is. sweepGap is the least time between
+// sweeps, so a burst of events, forged or not, costs GitHub one sweep a minute.
+const (
+	sweepEvery = 15 * time.Minute
+	sweepGap   = time.Minute
+)
+
+// sweepOnSignal sweeps for merged tickets when signalled, and every sweepEvery regardless.
+func sweepOnSignal(cfg Config, sweep <-chan struct{}, n *notices, log io.Writer) {
+	seen := map[string]bool{}
+	tick := time.NewTicker(sweepEvery)
+	for {
+		select {
+		case <-sweep:
+		case <-tick.C:
+		}
+		sweepMerged(cfg, seen, n.show, log)
+		time.Sleep(sweepGap)
+	}
+}
+
+// signal asks for a sweep, unless one is already asked for.
+func signal(c chan<- struct{}) {
+	select {
+	case c <- struct{}{}:
+	default:
+	}
 }
 
 // watchBox reads events until r ends. It acks each event handle took, so the box forgets it;
@@ -201,12 +238,16 @@ type notices struct {
 	window time.Duration
 	notify func(title, msg string) error
 	log    io.Writer
-	shown  []time.Time
-	told   bool
+
+	mu    sync.Mutex // events and the merge sweep both show notices
+	shown []time.Time
+	told  bool
 }
 
 // show notifies, or logs once the window is full.
 func (n *notices) show(title, msg string) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
 	now := time.Now()
 	for len(n.shown) > 0 && now.Sub(n.shown[0]) > n.window {
 		n.shown = n.shown[1:]

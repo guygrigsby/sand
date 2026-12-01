@@ -12,26 +12,7 @@ import (
 // its worktree and branch go and merged.md frees the agent. A worktree with changes of its own,
 // or a branch that moved on after the PR's head, keeps everything and is reported.
 func TestCleanMergedRemovesOnlyWhatGitHubHas(t *testing.T) {
-	dir, remote := signRepo(t)
-	base, _ := harness(t)
-	box, topic, other := boxWithBranches(t, dir, remote, `[]`)
-	moved := filepath.Join(t.TempDir(), "moved")
-	mustRun(t, box, "git", "worktree", "add", "-b", "moved", moved)
-	mustRun(t, moved, "git", "commit", "--allow-empty", "-q", "-m", "after the PR's head")
-	head := func(b string) string { return strings.TrimSpace(mustRun(t, box, "git", "rev-parse", "refs/heads/"+b)) }
-	prs := fmt.Sprintf(`[{"number":42,"headRefName":"topic","headRefOid":"%s","mergedAt":"2026-12-01T10:00:00Z"},`+
-		`{"number":43,"headRefName":"other","headRefOid":"%s","mergedAt":"2026-12-01T10:00:00Z"},`+
-		`{"number":44,"headRefName":"moved","headRefOid":"%s","mergedAt":"2026-12-01T10:00:00Z"}]`,
-		head("topic"), head("other"), head("topic"))
-	t.Setenv("GH_PR_LIST", writeTemp(t, prs))
-	if err := os.WriteFile(filepath.Join(other, "notes.txt"), []byte("only here\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	for key, branch := range map[string]string{"PLAT-1": "topic", "PLAT-2": "other", "PLAT-3": "moved"} {
-		d := filepath.Join(base, "o", "r", "tickets", key)
-		os.MkdirAll(d, 0o755)
-		os.WriteFile(filepath.Join(d, "ticket.md"), []byte("---\nkey: "+key+"\nagent: djinn\nbranch: "+branch+"\nworktree: /wherever\n---\n"), 0o644)
-	}
+	base, box, topic, other, moved := mergedBox(t)
 	cfg := Config{Host: "box", RemoteDir: base}
 	reports, err := cleanMerged(cfg, Target{Owner: "o", Repo: "r"}, box)
 	if err != nil {
@@ -66,5 +47,51 @@ func TestCleanMergedRemovesOnlyWhatGitHubHas(t *testing.T) {
 	}
 	if _, ok := live["PLAT-1"]; ok {
 		t.Error("a merged ticket still holds its agent")
+	}
+}
+
+// mergedBox is a box with three ticket worktrees whose PRs merged: PLAT-1's clean at the PR's
+// head, PLAT-2's with a file of its own, PLAT-3's with a commit after the PR's head.
+func mergedBox(t *testing.T) (base, box, topic, other, moved string) {
+	t.Helper()
+	dir, remote := signRepo(t)
+	base, _ = harness(t)
+	box, topic, other = boxWithBranches(t, dir, remote, `[]`)
+	moved = filepath.Join(t.TempDir(), "moved")
+	mustRun(t, box, "git", "worktree", "add", "-b", "moved", moved)
+	mustRun(t, moved, "git", "commit", "--allow-empty", "-q", "-m", "after the PR's head")
+	head := func(b string) string { return strings.TrimSpace(mustRun(t, box, "git", "rev-parse", "refs/heads/"+b)) }
+	prs := fmt.Sprintf(`[{"number":42,"headRefName":"topic","headRefOid":"%s","mergedAt":"2026-12-01T10:00:00Z"},`+
+		`{"number":43,"headRefName":"other","headRefOid":"%s","mergedAt":"2026-12-01T10:00:00Z"},`+
+		`{"number":44,"headRefName":"moved","headRefOid":"%s","mergedAt":"2026-12-01T10:00:00Z"}]`,
+		head("topic"), head("other"), head("topic"))
+	t.Setenv("GH_PR_LIST", writeTemp(t, prs))
+	if err := os.WriteFile(filepath.Join(other, "notes.txt"), []byte("only here\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for key, branch := range map[string]string{"PLAT-1": "topic", "PLAT-2": "other", "PLAT-3": "moved"} {
+		d := filepath.Join(base, "o", "r", "tickets", key)
+		os.MkdirAll(d, 0o755)
+		os.WriteFile(filepath.Join(d, "ticket.md"), []byte("---\nkey: "+key+"\nagent: djinn\nbranch: "+branch+"\nworktree: /wherever\n---\n"), 0o644)
+	}
+	return base, box, topic, other, moved
+}
+
+// watch sweeps every repo with tickets on the box, and tells the operator about a merged ticket
+// it had to leave once, not on every sweep.
+func TestMergedSweepReportsEachThingOnce(t *testing.T) {
+	base, _, topic, _, _ := mergedBox(t) // ~/projects/r is the box's checkout
+	cfg := Config{Host: "box", RemoteDir: base}
+	var shown []string
+	seen := map[string]bool{}
+	show := func(title, msg string) error { shown = append(shown, title+" "+msg); return nil }
+	for range 2 {
+		sweepMerged(cfg, seen, show, &strings.Builder{})
+	}
+	if _, err := os.Stat(topic); !os.IsNotExist(err) {
+		t.Errorf("the sweep left PLAT-1's worktree: %v", err)
+	}
+	if got := strings.Join(shown, "\n"); strings.Count(got, "PLAT-2") != 1 || strings.Count(got, "PLAT-3") != 1 {
+		t.Errorf("shown:\n%s", got)
 	}
 }

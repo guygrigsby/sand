@@ -286,6 +286,11 @@ restarts when it dies, logging to `~/Library/Logs/sand-watch.log`. For now it on
 - `inbox.waiting`, once the file is in the inbox, and `publish.requested`: the command that takes
   them, until watch takes them itself.
 
+It also sweeps for merged tickets (above, under tickets): on connecting, after every event and
+every 15 minutes, since GitHub cannot reach the Mac and a clock is the only sensor for a merge.
+A minute at least passes between sweeps, so a burst of events costs GitHub one sweep a minute.
+A ticket it had to leave is reported once per watch process.
+
 An event is acked after it is handled, and not when handling fails, so an ssh blip while
 re-reading a run means it comes again on the next connection rather than never.
 

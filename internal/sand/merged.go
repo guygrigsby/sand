@@ -5,6 +5,7 @@ package sand
 
 import (
 	"fmt"
+	"io"
 	"regexp"
 	"strconv"
 	"strings"
@@ -64,6 +65,34 @@ func cleanMerged(cfg Config, repo Target, repoDir string) ([]string, error) {
 		reports = append(reports, removeMerged(cfg, repo, repoDir, co, key, a.branch, pr)...)
 	}
 	return reports, nil
+}
+
+// sweepMerged runs cleanMerged for every repo with tickets on the box, each in its checkout at
+// ~/projects/<repo>, and shows each report the first time it is made.
+func sweepMerged(cfg Config, seen map[string]bool, show func(title, msg string) error, log io.Writer) {
+	out, err := boxShell(cfg.Host, "cd "+remoteQuote(cfg.RemoteDir)+" 2>/dev/null && for d in */*/tickets; do "+
+		`[ -d "$d" ] && printf '%s\n' "${d%/tickets}"; done`).Output()
+	if err != nil {
+		fmt.Fprintf(log, "listing the box's repos for merged tickets: %v\n", err)
+		return
+	}
+	for slug := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		owner, name, ok := strings.Cut(slug, "/")
+		if !ok || !repoRe.MatchString(slug) {
+			continue
+		}
+		repo := Target{Owner: owner, Repo: name}
+		reports, err := cleanMerged(cfg, repo, checkoutDir(repo))
+		if err != nil {
+			fmt.Fprintf(log, "%s: %v\n", slug, err)
+		}
+		for _, r := range reports {
+			if !seen[r] {
+				seen[r] = true
+				show(slug, r)
+			}
+		}
+	}
 }
 
 // mergedPRFor is the merged PR whose head is branch, with fields of the shape GitHub gives.
