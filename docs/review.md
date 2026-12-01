@@ -138,6 +138,11 @@ snapshot used to replace unrelated CI notes written while replies were being pos
   that is installed. Guessing more paths (a node version directory, a pyenv shim) is guessing at
   another machine's install, which is what the message is for.
 
+`sand pull` is `comments pull` and `ci pull` in one. It writes a PR's threads and its failing
+checks, then starts one agent whose prompt covers both. Run separately, the second pull's agent
+found the checkout locked by the first's, so taking a whole review round from one shortcut needed
+the two in one prompt.
+
 With no PR named, pull and push work on every box branch with an open PR (`docs/workflow.md`);
 pulls start all their agents at once. A number or a PR URL works on that PR alone.
 

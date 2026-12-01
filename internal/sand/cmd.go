@@ -66,7 +66,7 @@ func root() *cobra.Command {
 	}
 	c.PersistentFlags().StringVar(&flagHost, "host", "", "sandbox ssh alias or user@host (overrides config)")
 	c.PersistentFlags().StringVar(&flagRemoteDir, "remote-dir", "", "base dir on the sandbox (overrides config)")
-	c.AddCommand(boxCmd(), ciCmd(), cleanupCmd(), dispatchCmd(), commentsCmd(), configCmd(), initCmd(), issueCmd(), newCmd(), prCmd(), shotCmd(),
+	c.AddCommand(boxCmd(), ciCmd(), cleanupCmd(), dispatchCmd(), pullCmd(), commentsCmd(), configCmd(), initCmd(), issueCmd(), newCmd(), prCmd(), shotCmd(),
 		signCmd(), skillCmd(), statusCmd(), upCmd())
 	return c
 }
@@ -1413,6 +1413,56 @@ func newSessionID() string {
 }
 
 func runPull(args []string) error { return runAgentCommand(args, pullTarget) }
+
+// runPullAll is `sand pull`: a PR's review threads and its failing checks together.
+func runPullAll(args []string) error { return runAgentCommand(args, pullAllTarget) }
+
+// pullAllTarget writes the PR's threads and failing checks to the box, then readies one agent for
+// both. A PR's round of work is one checkout, so two agents would collide on its lock; one prompt
+// that covers both is what lets a single shortcut take the whole round.
+func pullAllTarget(cfg Config, target Target) (*agentJob, error) {
+	threads, err := pullTarget(cfg, target)
+	if err != nil {
+		return nil, err
+	}
+	checks, err := ciTarget(cfg, target)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case threads == nil:
+		return checks, nil
+	case checks == nil:
+		return threads, nil
+	}
+	job := threads
+	job.run.Kind = "pull"
+	job.run.Prompt += "\n\nThe same PR also has failing CI checks, in this same checkout. Once the " +
+		"review threads are done, work those too:\n\n" + checks.run.Prompt
+	reportThreads, reportChecks := threads.report, checks.report
+	job.report = func() error { return errors.Join(reportThreads(), reportChecks()) }
+	return job, nil
+}
+
+func pullCmd() *cobra.Command {
+	c := &cobra.Command{
+		Use:   "pull [pr-number|pr-url]",
+		Short: "Pull a PR's review threads and failing checks to the box, and start one agent on both",
+		Long: "`comments pull` and `ci pull` in one: the threads and the failing checks land on the box,\n" +
+			"then one agent per PR works both, fixing or answering each thread and fixing each check.\n" +
+			"With no PR named it does every box branch with a PR, all their agents at once.",
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error { return runPullAll(args) },
+	}
+	c.Flags().StringVar(&flagPR, "pr", "", "PR number or URL (default: every box branch with a PR)")
+	c.Flags().BoolVar(&flagAll, "all", false, "include resolved threads, and list passing checks in the CI index")
+	c.Flags().IntVar(&flagLogLines, "log-lines", defaultLogLines, "lines of each failed log to keep, from the end")
+	c.Flags().BoolVar(&flagDryRun, "dry-run", false, "show what would be written, send nothing")
+	c.Flags().BoolVar(&flagNoAgent, "no-agent", false, "write the files and stop, starting nothing on the box")
+	c.Flags().StringVar(&flagAgent, "agent", "", "run this command on the box instead of the configured harness")
+	c.Flags().StringVar(&flagRepoDir, "repo-dir", "", "checkout on the box to run it in (default ~/projects/<repo>)")
+	return c
+}
 
 // pullTarget writes the PR's review threads to the box and readies the agent that works them.
 func pullTarget(cfg Config, target Target) (*agentJob, error) {

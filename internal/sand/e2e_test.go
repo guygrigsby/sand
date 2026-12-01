@@ -1240,3 +1240,40 @@ func TestPushWithNothingPulled(t *testing.T) {
 		t.Errorf("want a pull-first error, got %v", err)
 	}
 }
+
+// One PR's review threads and failing checks are one round of work in one checkout, so `sand
+// pull` writes both and starts one agent with both in its prompt: two pulls would start two, and
+// the second would find the checkout locked.
+func TestPullWritesThreadsAndChecksAndStartsOneAgent(t *testing.T) {
+	remoteBase, _ := harness(t)
+	home := os.Getenv("HOME")
+	if err := os.MkdirAll(filepath.Join(home, "projects", "r"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	calls := filepath.Join(home, "agent-calls")
+	agent := filepath.Join(home, "fake-agent")
+	if err := os.WriteFile(agent, []byte("#!/bin/sh\nprintf 'CALL %s\\n' \"$*\" >> "+calls+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	flagNoAgent, flagAgent = false, agent
+	captureStdout(t)
+	if err := runPullAll(pr42); err != nil {
+		t.Fatalf("pull: %v", err)
+	}
+	prDir := filepath.Join(remoteBase, "o", "r", "pr-42")
+	if _, err := os.Stat(filepath.Join(prDir, "c-2043881.md")); err != nil {
+		t.Errorf("no thread files: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(prDir, "ci", "index.md")); err != nil {
+		t.Errorf("no CI files: %v", err)
+	}
+	got := read(t, calls)
+	if n := strings.Count(got, "CALL "); n != 1 {
+		t.Fatalf("started %d agents, want one:\n%s", n, got)
+	}
+	for _, want := range []string{"unresolved review thread", "failing CI check"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the one agent's prompt does not cover %q:\n%s", want, got)
+		}
+	}
+}

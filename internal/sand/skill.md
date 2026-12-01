@@ -238,6 +238,9 @@ syncing files, including `--no-agent` pulls. They refuse while you are working, 
 you were given and stop rather than staying open. An agent started manually should hold this
 same lock while editing the review or CI files.
 
+If you were started by `sand pull`, your prompt has both a PR's review threads and its failing
+checks. Work the threads first, then the checks, in this one checkout: they are one round.
+
 ## The loop
 
 1. Read the thread file: the conversation and the `## diff` hunk say what the reviewer
