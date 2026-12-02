@@ -197,8 +197,8 @@ func Sign(o SignOpts) (SignResult, error) {
 		if err := g.show("log", "--graph", "--format=%h  %G?  %s", head, "--not", base); err != nil {
 			return res, err
 		}
-		fmt.Fprintf(o.Out, "\nWhat the signature attests to, %s..%s:\n", base, short(head))
-		if err := g.show("diff", "--stat", base+"..HEAD"); err != nil {
+		fmt.Fprintf(o.Out, "\nWhat the signature attests to, %s...%s:\n", base, short(head))
+		if err := g.show("diff", "--stat", base+"...HEAD"); err != nil {
 			return res, fmt.Errorf("showing the branch diffstat: %w", err)
 		}
 	}

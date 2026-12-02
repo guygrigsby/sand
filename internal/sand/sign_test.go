@@ -1405,3 +1405,21 @@ func TestSignMergeOfAcceptsOnlyOneMergeOnThePRHead(t *testing.T) {
 		t.Errorf("signed a commit stacked on the merge: %v", err)
 	}
 }
+
+// The diffstat is what the operator puts their name to, so it is what the branch adds, from where
+// it left the base. Diffed against the base's tip instead, everything the base gained since showed
+// as the branch deleting it: APER-108's listed 169 files, most of them main's.
+func TestTheDiffstatIsWhatTheBranchAdds(t *testing.T) {
+	dir, _ := signRepo(t)
+	mustRun(t, dir, "git", "switch", "--quiet", "main")
+	commit(t, dir, "mainonly.txt", "main moved on\n", "main: moved on")
+	mustRun(t, dir, "git", "push", "--quiet", "origin", "main")
+	mustRun(t, dir, "git", "switch", "--quiet", "feature")
+	var out strings.Builder
+	o := signOpts(&out, "n\n")
+	o.Branch, o.Yes, o.DryRun = "feature", false, true
+	Sign(o)
+	if got := out.String(); strings.Contains(got, "mainonly.txt") || !strings.Contains(got, "a.txt") {
+		t.Errorf("the diffstat is not what the branch adds:\n%s", got)
+	}
+}
