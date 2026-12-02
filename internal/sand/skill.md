@@ -159,7 +159,10 @@ it, and the Mac publishes and later cleans it up. Do this before writing any cod
    more than the highest numeric key in use under `~/.sand/<owner>/<repo>/`, in `tickets/*` and in
    any CSV under `inbox/` (waiting, `done/` or `rejected/`), and at least `task-number` in that
    directory if it is there. Then write the number after it to `task-number`, so the run board
-   does not hand yours out again.
+   does not hand yours out again. Do both holding `task-number.lock` in that directory, which the
+   run board takes too: create it only if it is not there (`( set -C; : > task-number.lock )`),
+   wait and try again if it is, remove one older than a minute as left by a holder that died, and
+   remove yours when done.
 2. **The branch and worktree.** The prefix is the one the other tickets use (look at `branch:`
    in any `tickets/*/ticket.md`, such as `guy/`). The branch is `<prefix><key>-<summary>`, with a
    task's key written `task-<n>`, and the summary lowercased with every run of anything but a-z
