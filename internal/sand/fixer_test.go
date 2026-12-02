@@ -2,6 +2,7 @@ package sand
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -136,5 +137,67 @@ func TestNahidGoesOnlyToTheTicketsOwnWorktree(t *testing.T) {
 	}
 	if got := read(t, filepath.Join(req, "response.md")); !strings.Contains(got, "own worktree") {
 		t.Errorf("the requester was not told why: %q", got)
+	}
+}
+
+// up that is refused by the box's own state asks nahid to clear it, once an hour a branch, rather
+// than leaving the operator to ssh in: the outcome says it was handed over.
+func TestUpHandsADirtyBoxTreeToNahid(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, _ := harness(t)
+	// One PR: the fake gh's pr view answers topic for every number.
+	_, topic, _ := boxWithBranches(t, dir, remote, `[{"number":42,"url":"https://github.com/o/r/pull/42","title":"Fix the thing","headRefName":"topic","headRefOid":"`+strings.Repeat("a", 40)+`"}]`)
+	os.WriteFile(filepath.Join(topic, "a.txt"), []byte("left mid-edit\n"), 0o644)
+	flagPR = ""
+	for range 2 {
+		cmd := upCmd()
+		out := captureStdout(t)
+		runUp(cmd, nil)
+		if printed := out(); !strings.Contains(printed, "nahid") {
+			t.Errorf("the refusal did not say nahid has it:\n%s", printed)
+		}
+	}
+	reqs, _ := filepath.Glob(filepath.Join(base, "o", "r", "fixes", "*", "request.md"))
+	if len(reqs) != 1 {
+		var all []string
+		for _, r := range reqs {
+			all = append(all, read(t, r))
+		}
+		t.Fatalf("%d fix requests for one dirty tree in an hour, want 1:\n%s", len(reqs), strings.Join(all, "\n"))
+	}
+	if got := read(t, reqs[0]); !strings.Contains(got, "branch: topic") || !strings.Contains(got, "uncommitted") {
+		t.Errorf("request.md:\n%s", got)
+	}
+}
+
+// Dispatch starts nahid on a fix request, once, in the tree git records for the branch, and not
+// while anyone works there: a process inside the tree, an interactive session included, holds no
+// lock, and stashing its edits mid-change would break its work.
+func TestDispatchStartsNahidOnAFixRequestOnlyWhenTheTreeIsIdle(t *testing.T) {
+	base, worktree, calls := dispatchBox(t)
+	gitBox(t, worktree)
+	mustRun(t, worktree, "git", "switch", "--quiet", "-c", "topic")
+	req := filepath.Join(base, "o", "r", "fixes", "20261202-100000-aaaaaa")
+	os.MkdirAll(req, 0o755)
+	os.WriteFile(filepath.Join(req, "request.md"), []byte("---\nbranch: topic\nworktree: "+worktree+"\nproblem: dirty\n---\n\nrefusing to sign: 3 uncommitted tracked file(s)\n"), 0o644)
+
+	busy := exec.Command("sleep", "30")
+	busy.Dir = worktree
+	if err := busy.Start(); err != nil {
+		t.Fatal(err)
+	}
+	Dispatch(base, os.Stdout)
+	if b, _ := os.ReadFile(calls); strings.Contains(string(b), "You are nahid") {
+		t.Errorf("nahid started while a process works in the tree:\n%s", b)
+	}
+	busy.Process.Kill()
+	busy.Wait()
+
+	Dispatch(base, os.Stdout)
+	waitForEnd(t, base, filepath.Join(req, "fix-run.md"))
+	Dispatch(base, os.Stdout)
+	got := read(t, calls)
+	if n := strings.Count(got, "You are nahid"); n != 1 || !strings.Contains(got, "git stash push") {
+		t.Errorf("nahid came %d times, or was not told to stash:\n%s", n, got)
 	}
 }

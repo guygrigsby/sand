@@ -75,6 +75,12 @@ under `~/.sand/<owner>/<repo>/runs/` and the ticket's directory to find out why.
   fixes sand; a workaround on the box would hide it.
 - **A decision about the ticket** (scope, design, a trade-off, what it means): ask the operator
   with a help request `to: operator`.
+- **A fix request from the Mac**, under `~/.sand/<owner>/<repo>/fixes/<id>/`, when `sand up` was
+  refused by a box checkout's state: your prompt names the tree and the refusal. For uncommitted
+  tracked changes the dispatcher has checked nobody is working there; stash them with a message
+  saying why, never commit or discard them, and write `fix.md` in that request's directory with
+  what was stashed and how to restore it. Those directories are the Mac's and yours; no other
+  agent writes there.
 
 Never edit the ticket's code, branch or commits. Never write or move the check markers
 (`audit*`, `peer-review*`), `merge-run.md`, `publish.md`, `withdrawn.md`, `fix-run.md`, or anything

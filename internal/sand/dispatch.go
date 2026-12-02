@@ -117,6 +117,16 @@ func Dispatch(base string, out io.Writer) error {
 		}
 		errs = append(errs, recordStep(dir, stepHelp(base, repo, dir, out)))
 	}
+	fixes, _ := filepath.Glob(filepath.Join(base, "*", "*", "fixes", "*", "request.md"))
+	slices.Sort(fixes)
+	for _, p := range fixes {
+		dir := filepath.Dir(p)
+		repoDir := filepath.Dir(filepath.Dir(dir))
+		repo := Target{Owner: filepath.Base(filepath.Dir(repoDir)), Repo: filepath.Base(repoDir)}
+		if err := stepFixRequest(base, repo, dir, out); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	tickets, _ := filepath.Glob(filepath.Join(base, "*", "*", "tickets", "*", "ticket.md"))
 	slices.Sort(tickets)
 	for _, p := range tickets {

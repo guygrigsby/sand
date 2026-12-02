@@ -749,10 +749,7 @@ func checkBoxCanReceive(o SignOpts) error {
 	}
 
 	if dirty > 0 {
-		return fmt.Errorf("refusing to sign: %s has %d uncommitted tracked file(s), so the signed branch "+
-			"cannot be handed back to it and the next round would arrive with unsigned copies of commits "+
-			"already pushed. Commit or stash them there first:\n  ssh %s 'cd %s && git status --short'",
-			where, dirty, o.BoxHost, o.BoxDir)
+		return &boxDirtyError{host: o.BoxHost, dir: o.BoxDir, files: dirty}
 	}
 	if deny == "updateInstead" {
 		return nil
@@ -1364,4 +1361,18 @@ func checkMergeOf(g gitCmd, head, prHead, base string) error {
 		return refuse
 	}
 	return nil
+}
+
+// boxDirtyError is the box's checkout of a branch holding uncommitted tracked files, which signing
+// refuses: the signed branch cannot be handed back to it. up hands it to nahid (fixer.go).
+type boxDirtyError struct {
+	host, dir string
+	files     int
+}
+
+func (e *boxDirtyError) Error() string {
+	return fmt.Sprintf("refusing to sign: %s:%s has %d uncommitted tracked file(s), so the signed branch "+
+		"cannot be handed back to it and the next round would arrive with unsigned copies of commits "+
+		"already pushed. Commit or stash them there first:\n  ssh %s 'cd %s && git status --short'",
+		e.host, e.dir, e.files, e.host, e.dir)
 }

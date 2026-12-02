@@ -278,6 +278,14 @@ each step, so a second dispatch over the same files does nothing:
   table is in `docs/specs/tickets.md`. Guy withdrew four tickets whose only failure was a resume
   sand broke, because withdrawing was the only button there was, and a withdrawal is final.
   Nothing retries on its own: each resume reloads the agent's whole session, which costs.
+- **nahid also clears a box tree that up refused.** When signing is refused because the box's
+  checkout has uncommitted tracked files, `up` writes a fix request under `fixes/<id>/`, starts a
+  dispatch and says nahid has it, at most once an hour a branch. The dispatcher starts nahid in
+  the tree git records for the branch only when no process has its working directory inside it,
+  since an interactive session holds no lock and its edits are work in progress. nahid stashes
+  the changes, never commits or discards them, and writes `fix.md` with how to restore them; the
+  next `up` signs. Guy chose stash over commit: a commit would sign work nobody meant to commit,
+  past the audit and the peer review.
 - **nahid comes when a step fails** (ADR 0007). Dispatch starts it, on Fable with every tool, in
   the ticket's worktree, once for each failure and at most twice a ticket. It fixes the box and
   writes `retry.md`, writes up a sand bug in `fix.md` without touching it, or asks the operator.

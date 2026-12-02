@@ -353,7 +353,7 @@ func runUp(cmd *cobra.Command, args []string) error {
 			if flagOpenOnly {
 				return fmt.Errorf("%s already has a PR, and --open-only opens one or does nothing", b.target.Branch)
 			}
-			return runUpTarget(cmd, b.prArgs(), nil)
+			return handToFixer(b, runUpTarget(cmd, b.prArgs(), nil))
 		}
 		cfg, err := Resolve(flagHost, flagRemoteDir)
 		if err != nil {
@@ -363,8 +363,27 @@ func runUp(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		return runUpTarget(cmd, nil, &target)
+		return handToFixer(b, runUpTarget(cmd, nil, &target))
 	})
+}
+
+// handToFixer passes a refusal caused by the box's own state to nahid, and says so: an up refused
+// for a dirty box tree asks nahid to clear it, rather than leaving the operator to ssh in. Any other
+// error is returned as it was.
+func handToFixer(b boxBranch, err error) error {
+	var dirty *boxDirtyError
+	if !errors.As(err, &dirty) {
+		return err
+	}
+	cfg, cerr := Resolve(flagHost, flagRemoteDir)
+	if cerr != nil {
+		return err
+	}
+	msg, ferr := requestFix(cfg, b.target, b.target.Branch, dirty.dir, "dirty", err.Error())
+	if ferr != nil {
+		return fmt.Errorf("%w\n(could not hand it to %s: %v)", err, fixerName, ferr)
+	}
+	return fmt.Errorf("%w: %s", errStarted, msg)
 }
 
 func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
