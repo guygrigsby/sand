@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +23,7 @@ import (
 // boxBranch is a branch checked out on the box, with its open PR when it has one.
 type boxBranch struct {
 	target Target // Branch always; Number, Title, URL and HeadSHA only when hasPR
+	head   string // the commit the box has out on the branch
 	hasPR  bool
 	main   bool  // the base itself, in a repo listed in push_main: signed and pushed straight
 	err    error // why this branch cannot be acted on at all, listed as its failure
@@ -105,7 +107,7 @@ func boxBranches(cfg Config) ([]boxBranch, error) {
 			warn(fmt.Sprintf("%s:%s has %q out, which is not a valid branch name; skipped", cfg.Host, wt.dir, wt.branch))
 			continue
 		}
-		b := boxBranch{target: repo, main: onMain}
+		b := boxBranch{target: repo, main: onMain, head: wt.head}
 		b.target.Branch = wt.branch
 		var numbers []string
 		for _, pr := range prs {
@@ -356,4 +358,27 @@ func printHeader() {
 		fmt.Print(pendingHeader)
 		pendingHeader = ""
 	}
+}
+
+// draftedReplies is the PRs of repo with a reply drafted on the box and not yet posted, in one
+// ssh for all of them. A reply is text under a thread file's `## reply` heading outside the
+// template's comment; the Go reader of thread files is the authority, and this only decides
+// whether up has anything to post. An error means "do not know", so nothing is skipped.
+func draftedReplies(cfg Config, repo Target) (map[int]bool, error) {
+	dir := path.Join(cfg.RemoteDir, segment(repo.Owner), segment(repo.Repo))
+	line := "cd " + remoteQuote(dir) + " 2>/dev/null || exit 0; for f in pr-*/c-*.md; do [ -f \"$f\" ] || continue; " +
+		`awk 'BEGIN{st="";r=0;c=0;h=0} /^status: /&&st==""{st=$2} /^## reply/{r=1;next} r&&/^## /{r=0} ` +
+		`r{if($0~/<!--/)c=1; if(!c&&$0~/[^[:space:]]/)h=1; if($0~/-->/)c=0} END{if(st=="pending"&&h)print FILENAME}' "$f"; done`
+	out, err := boxShell(cfg.Host, line).Output()
+	if err != nil {
+		return nil, err
+	}
+	drafted := map[int]bool{}
+	for f := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		pr, _, _ := strings.Cut(strings.TrimPrefix(f, "pr-"), "/")
+		if n, err := strconv.Atoi(pr); err == nil {
+			drafted[n] = true
+		}
+	}
+	return drafted, nil
 }

@@ -438,3 +438,36 @@ func TestTargetCheckoutFailsWhenTheBoxDoesNotAnswer(t *testing.T) {
 		t.Errorf("gave %+v for an unreachable box", co)
 	}
 }
+
+// up skips a PR's branch with nothing to do: the box's head is the PR's head on GitHub, so there
+// is nothing to sign, push or verify, and no reply is drafted. Each such branch cost an import, a
+// fetch and a round of GitHub queries to find that out.
+func TestUpSkipsAPRWithNothingNew(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, ghLog := harness(t)
+	box, _, _ := boxWithBranches(t, dir, remote, `[]`)
+	topic := strings.TrimSpace(mustRun(t, box, "git", "rev-parse", "topic"))
+	other := strings.TrimSpace(mustRun(t, box, "git", "rev-parse", "other"))
+	prs := strings.NewReplacer(strings.Repeat("a", 40), topic, strings.Repeat("b", 40), other).Replace(twoPRs)
+	t.Setenv("GH_PR_LIST", writeTemp(t, prs))
+	// #43 has a reply waiting, so it is not skipped even with nothing new to sign.
+	pr43 := filepath.Join(base, "o", "r", "pr-43")
+	os.MkdirAll(pr43, 0o755)
+	os.WriteFile(filepath.Join(pr43, "c-1.md"), []byte("---\nstatus: pending\n---\n\n## reply\n\n<!-- Write the reply below.\n     More guidance. -->\n\nFixed in abc123.\n"), 0o644)
+	pr42 := filepath.Join(base, "o", "r", "pr-42")
+	os.MkdirAll(pr42, 0o755)
+	os.WriteFile(filepath.Join(pr42, "c-2.md"), []byte("---\nstatus: pending\n---\n\n## reply\n\n<!-- Write the reply below. -->\n\n"), 0o644)
+	cmd := upCmd()
+	out := captureStdout(t)
+	runUp(cmd, nil)
+	printed := out()
+	if !strings.Contains(printed, "nothing  #42 topic: nothing new") {
+		t.Errorf("#42 was not skipped:\n%s", printed)
+	}
+	if strings.Contains(printed, "nothing  #43") {
+		t.Errorf("#43 has a reply drafted and was skipped:\n%s", printed)
+	}
+	if b, _ := os.ReadFile(ghLog); strings.Count(string(b), "number=42") > 0 {
+		t.Errorf("asked GitHub about #42 anyway:\n%s", b)
+	}
+}

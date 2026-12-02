@@ -318,7 +318,26 @@ func runUp(cmd *cobra.Command, args []string) error {
 	}
 	lazyHeaders = true
 	defer func() { lazyHeaders = false }()
+	var drafted map[int]bool
+	draftedRead := false
 	return eachBoxBranch(cmd, func(b boxBranch) error {
+		// A PR's branch whose box head is its head on GitHub has nothing to sign, push or verify,
+		// and with no reply drafted nothing to post either.
+		if b.hasPR && !flagDryRun && b.head != "" && b.head == b.target.HeadSHA {
+			if !draftedRead {
+				cfg, err := Resolve(flagHost, flagRemoteDir)
+				if err == nil {
+					drafted, err = draftedReplies(cfg, b.target)
+				}
+				if err != nil {
+					drafted = nil // not known, so nothing is skipped
+				}
+				draftedRead = true
+			}
+			if drafted != nil && !drafted[b.target.Number] {
+				return fmt.Errorf("%w: nothing new on the box since #%d's head, and no reply drafted", errNothingToDo, b.target.Number)
+			}
+		}
 		if b.main {
 			printHeader()
 			// A repo that takes no PRs: sign what is past the remote and fast-forward it.

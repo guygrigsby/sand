@@ -24,6 +24,11 @@ branch without one.
   what to fix, then run the same command again, and the rerun redoes only what is left, because
   signed commits stay put and posted replies are recognised. The exit status is a failure if any
   branch failed, so a shortcut does not read as a clean run.
+- **`up` skips a PR's branch with nothing to do.** When the box's head is the PR's head on GitHub
+  there is nothing to sign, push or verify, and with no reply drafted nothing to post, so the
+  branch is a `nothing` line in the summary without an import, a fetch or a GitHub query. Which
+  PRs have a reply drafted is one ssh for the repo. If that read fails nothing is skipped: doing
+  the work is the safe way to be wrong.
 - **Agents run at once; the rest runs in turn.** Pulls and `pr create` ready every branch first, then
   start all their agents together, each in its own checkout under its own lock, and return with
   one line per branch naming its unit. Signing stays one branch at a time: every

@@ -15,6 +15,7 @@ import (
 // worktree is a checkout and its current branch.
 type worktree struct {
 	dir, branch string
+	head        string // the commit it has out
 }
 
 // boxCheckout is the box directory work on one branch happens in.
@@ -114,6 +115,8 @@ func parseWorktrees(raw string) []worktree {
 			wt.dir = strings.TrimPrefix(field, "worktree ")
 		case strings.HasPrefix(field, "branch refs/heads/"):
 			wt.branch = strings.TrimPrefix(field, "branch refs/heads/")
+		case strings.HasPrefix(field, "HEAD "):
+			wt.head = strings.TrimPrefix(field, "HEAD ")
 		}
 	}
 	return all
