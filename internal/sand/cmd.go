@@ -1687,10 +1687,14 @@ func pushReplies(args []string) error {
 		}
 	}
 
-	var sent, skipped, recovered int
+	var sent, skipped, already, recovered int
 	for _, tf := range files {
 		f, raw, t := filepath.Join(markedDir, filepath.Base(tf.path)), tf.raw, tf.thread
-		if t.Reply == "" || t.Sent() {
+		switch {
+		case t.Sent():
+			already++
+			continue
+		case t.Reply == "":
 			skipped++
 			continue
 		}
@@ -1766,7 +1770,9 @@ func pushReplies(args []string) error {
 		fmt.Printf("dry run: %d reply(ies) would be posted, %d skipped\n", sent, skipped)
 		return nil
 	}
-	fmt.Printf("%d posted, %d skipped, %d failed", sent, skipped, failed)
+	// "Already posted" apart from "no reply": a round whose replies went out earlier, from the
+	// sweep or another up, read as "10 skipped" and looked like nothing was posted.
+	fmt.Printf("%d posted, %d already posted, %d with no reply, %d failed", sent, already, skipped, failed)
 	if recovered > 0 {
 		fmt.Printf(", %d already posted and re-marked", recovered)
 	}
