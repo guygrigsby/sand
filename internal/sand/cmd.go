@@ -301,7 +301,8 @@ func upCmd() *cobra.Command {
 	c.Flags().StringVar(&flagBase, "base", "main", "base branch on that remote")
 	c.Flags().StringVar(&flagTicket, "ticket", "", "only the box branch for this ticket key")
 	c.Flags().BoolVar(&flagOpenOnly, "open-only", false, "only open a PR: refuse a branch that already has one (how sand watch publishes)")
-	c.Flags().BoolVarP(&flagYes, "yes", "y", false, "skip the confirmation before rewriting history")
+	// On by default: running up is the operator's yes. --yes=false brings the prompt back.
+	c.Flags().BoolVarP(&flagYes, "yes", "y", true, "sign without asking first (default; --yes=false to be asked)")
 	c.Flags().BoolVar(&flagOtherAuth, "allow-other-authors", false,
 		"sign commits made by someone other than this machine's git identity")
 	c.Flags().BoolVar(&flagDryRun, "dry-run", false, "preview each step; imports and fetches locally, but never signs, pushes or posts")

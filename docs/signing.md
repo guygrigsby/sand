@@ -204,6 +204,10 @@ in its local worktree or a temporary checkout, so the Mac checkout keeps its bra
   thing being vouched for. `git diff --stat <base>..HEAD` is the cheapest answer to "what am I
   putting my name on", and it prints in the dry run too. Only when there is a prompt: under
   `--yes` nobody is reading it, and it was most of what `up` printed.
+- **`up` signs without asking by default.** Guy runs it from a Rex key, often over every box
+  branch, and answered "Proceed?" for each PR's branch every time; the run is the yes. `sign`
+  still asks, and `up --yes=false` does. The duplicate-commit repair asks regardless, because it
+  rewrites history in a way the operator did not ask for.
 - **git's own output is shown only when git fails.** Fetches, switches, pushes and the rewrite
   used to stream everything git said, which buried what sand was doing. `gitCmd.run` keeps it
   and puts its last lines in the error. Under `--yes`, or a ticket's unattended run, `up` keeps

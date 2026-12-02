@@ -1314,3 +1314,27 @@ func TestPullWritesThreadsAndChecksAndStartsOneAgent(t *testing.T) {
 		}
 	}
 }
+
+// up asks nothing for a PR's branch: the operator ran it, which is the yes. With no answer to
+// read, it still signs, pushes and posts.
+func TestUpAsksNothingForAPRsBranch(t *testing.T) {
+	dir, _ := signRepo(t)
+	mustRun(t, dir, "git", "switch", "--quiet", "-c", "topic")
+	boxAtURL(t, dir, "topic")
+	remoteBase, _ := harness(t)
+	if err := runPull(pr42); err != nil {
+		t.Fatalf("pull: %v", err)
+	}
+	p := filepath.Join(remoteBase, "o", "r", "pr-42", "c-2043881.md")
+	os.WriteFile(p, []byte(read(t, p)+"\nClosed the fd in both paths.\n"), 0o644)
+	cmd := upCmd()
+	cmd.SetIn(strings.NewReader("")) // nobody to answer
+	flagPR = "42"
+	out := captureStdout(t)
+	if err := runUp(cmd, nil); err != nil {
+		t.Fatalf("up: %v\n%s", err, out())
+	}
+	if printed := out(); strings.Contains(printed, "Proceed?") || !strings.Contains(printed, "posted c-2043881.md") {
+		t.Errorf("up asked, or did not post:\n%s", printed)
+	}
+}
