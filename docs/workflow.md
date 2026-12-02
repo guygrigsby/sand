@@ -352,7 +352,14 @@ A ticket it had to leave is reported once per watch process.
   on the branch is the operator saying no; reopening it on GitHub takes that back. The sweep
   writes `publish.md` with `outcome: closed` and stops asking.
 - **The automatic path only opens PRs.** A branch with an open PR is left to `sand up` by hand,
-  the command that posts replies.
+  the command that posts replies. The sweep checks GitHub first, and its `up` runs with
+  `--open-only`, which refuses a branch that has a PR by the time `up` looks: a PR opened between
+  the two would otherwise have its replies posted. An `up` that names no PR it opened is a
+  failure, not `opened`.
+- **Up on an approved ticket sets aside any `publish.md`**, so a forged `opened` cannot pin a
+  ticket. The sweep then asks GitHub, which is where an open PR is known.
+- **Events are paced**, a quarter second apart at least: each can cost an ssh or a gh call, and
+  any agent can spool a thousand. A flood waits in the spool.
 - **A publish that failed is not retried on its own.** A missing `jira_url` would otherwise fail
   every minute. Up on the run board sets the `publish.md` aside, and the next sweep tries again.
 - **Up approves what intake did not.** For a ticket assigned before the ledger, or from another

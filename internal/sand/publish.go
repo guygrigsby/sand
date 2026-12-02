@@ -106,7 +106,9 @@ func publishTicket(cfg Config, e Event, show func(title, msg string) error, asks
 		return nil
 	}
 	if isApproved(e.Repo, e.Ticket) {
-		if published == "failed" || published == "declined" {
+		// Any outcome is set aside, a forged one included, so box text cannot pin a ticket past Up.
+		// The sweep then asks GitHub, which is where an open PR is known.
+		if boxWordRe.MatchString(published) {
 			return boxShell(cfg.Host, "mv "+q+"/publish.md "+q+"/publish."+published+"-"+time.Now().UTC().Format("20060102-150405")+".md").Run()
 		}
 		return nil
@@ -186,13 +188,13 @@ var askOperator = func(msg string) (bool, error) {
 // publishUp runs this sand's up for one ticket in its checkout and returns the PR it opened.
 // --yes because the operator approved this ticket by name, at intake or from Up.
 var publishUp = func(dir, key string) (string, error) {
-	out, err := runSand(dir, "up", "--ticket", key, "--yes")
+	out, err := runSand(dir, "up", "--ticket", key, "--yes", "--open-only")
 	if err != nil {
 		return "", err
 	}
 	urls := prURLRe.FindAllString(out, -1)
 	if len(urls) == 0 {
-		return "", nil
+		return "", fmt.Errorf("up finished without naming the PR it opened")
 	}
 	return "https://" + urls[len(urls)-1], nil
 }

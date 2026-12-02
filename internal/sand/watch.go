@@ -99,7 +99,11 @@ func watchOnce(cfg Config, log, boxText io.Writer, n *notices, asks *publishAsks
 	}
 	fmt.Fprintf(log, "%s: watching %s\n", time.Now().Format(time.RFC3339), cfg.Host)
 	signal(sweep)
+	// Paced: every event can cost an ssh or a gh call, and any agent can spool a thousand.
+	var last time.Time
 	werr := watchBox(events, acks, boxText, func(e Event) error {
+		time.Sleep(time.Until(last.Add(eventGap)))
+		last = time.Now()
 		signal(sweep)
 		return handleEvent(cfg, e, n.show, asks)
 	})
@@ -116,6 +120,9 @@ func watchOnce(cfg Config, log, boxText io.Writer, n *notices, asks *publishAsks
 const (
 	sweepEvery = 15 * time.Minute
 	sweepGap   = time.Minute
+	// eventGap is the least time between two events handled: a flood waits in the spool, and the
+	// Mac never makes more than a few ssh or gh calls a second for it.
+	eventGap = 250 * time.Millisecond
 )
 
 // sweepOnSignal sweeps when asked, and every sweepEvery regardless.

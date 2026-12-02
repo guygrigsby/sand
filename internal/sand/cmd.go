@@ -26,6 +26,7 @@ var (
 	flagPR          string
 	flagTicket      string
 	flagMergeOf     string
+	flagOpenOnly    bool
 	flagDryRun      bool
 	flagAll         bool
 	flagRemote      string
@@ -299,6 +300,7 @@ func upCmd() *cobra.Command {
 	c.Flags().StringVar(&flagRemote, "remote", "origin", "remote to compare against and push to")
 	c.Flags().StringVar(&flagBase, "base", "main", "base branch on that remote")
 	c.Flags().StringVar(&flagTicket, "ticket", "", "only the box branch for this ticket key")
+	c.Flags().BoolVar(&flagOpenOnly, "open-only", false, "only open a PR: refuse a branch that already has one (how sand watch publishes)")
 	c.Flags().BoolVarP(&flagYes, "yes", "y", false, "skip the confirmation before rewriting history")
 	c.Flags().BoolVar(&flagOtherAuth, "allow-other-authors", false,
 		"sign commits made by someone other than this machine's git identity")
@@ -328,6 +330,9 @@ func runUp(cmd *cobra.Command, args []string) error {
 			return verifiedOnGitHub(b.target, b.target.Branch)
 		}
 		if b.hasPR {
+			if flagOpenOnly {
+				return fmt.Errorf("%s already has a PR, and --open-only opens one or does nothing", b.target.Branch)
+			}
 			return runUpTarget(cmd, b.prArgs(), nil)
 		}
 		cfg, err := Resolve(flagHost, flagRemoteDir)

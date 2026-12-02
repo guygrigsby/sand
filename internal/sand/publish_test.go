@@ -106,8 +106,9 @@ func TestUpAsksOnlyWhatItMustAndNotTwice(t *testing.T) {
 		os.MkdirAll(filepath.Join(base, "o", "r", "tickets", k), 0o755)
 		os.WriteFile(filepath.Join(base, "o", "r", "tickets", k, "ticket.md"), []byte("---\nkey: "+k+"\n---\n"), 0o644)
 	}
+	// Any outcome, a forged "opened" included, so the box cannot pin a ticket past Up.
 	failed := filepath.Join(base, "o", "r", "tickets", "PLAT-5", "publish.md")
-	os.WriteFile(failed, []byte("---\noutcome: failed\n---\n"), 0o644)
+	os.WriteFile(failed, []byte("---\noutcome: opened\n---\n"), 0o644)
 	approve("o/r", "PLAT-5")
 	cfg := Config{RemoteDir: base, Checkouts: "o/r=" + t.TempDir()}
 	var asked []string

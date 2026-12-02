@@ -937,3 +937,22 @@ func TestTheIntakeDialogRefusesWhatItCannotShow(t *testing.T) {
 		t.Errorf("approved %d tickets unseen", len(got))
 	}
 }
+
+// The automatic path only opens PRs. Its up runs with --open-only, which refuses a branch that
+// has a PR by the time up looks, rather than falling into the reply path; a PR that appeared
+// after the sweep's own check would otherwise have its replies posted.
+func TestUpOpenOnlyRefusesABranchWithAPR(t *testing.T) {
+	_, branch, ghLog := upForTicket(t)
+	t.Setenv("GH_PR_LIST", writeTemp(t, `[{"number":42,"url":"https://github.com/o/r/pull/42","title":"x","headRefName":"`+branch+`","headRefOid":"`+strings.Repeat("a", 40)+`"}]`))
+	cmd := upCmd() // registering its flags resets them, so they are set after
+	flagTicket, flagOpenOnly, flagYes = "PLAT-1", true, true
+	t.Cleanup(func() { flagTicket, flagOpenOnly, flagYes = "", false, false })
+	out := captureStdout(t)
+	err := runUp(cmd, nil)
+	if printed := out(); err == nil || !strings.Contains(printed, "already has a PR") {
+		t.Errorf("want a refusal, got %v\n%s", err, printed)
+	}
+	if b, _ := os.ReadFile(ghLog); strings.Contains(string(b), "graphql") {
+		t.Errorf("went on to the reply path:\n%s", b)
+	}
+}
