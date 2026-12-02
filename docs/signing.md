@@ -210,8 +210,8 @@ in its local worktree or a temporary checkout, so the Mac checkout keeps its bra
   rewrites history in a way the operator did not ask for.
 - **git's own output is shown only when git fails.** Fetches, switches, pushes and the rewrite
   used to stream everything git said, which buried what sand was doing. `gitCmd.run` keeps it
-  and puts its last lines in the error. Under `--yes`, or a ticket's unattended run, `up` keeps
-  signing's narration too and prints it only if signing fails, and prints a branch's header only
+  and puts its last lines in the error. Under `--yes`, or a ticket's unattended run, `up` does not
+  print signing's narration at all, even when signing fails: the error says what went wrong, and prints a branch's header only
   when that branch does something; the summary at the end names every branch.
 - **Both prompts read one stdin through one reader.** A `bufio.Reader` per question swallows the
   next answer, which silently turned a "yes, push" into "not pushed" (`sign_test.go` covers it).

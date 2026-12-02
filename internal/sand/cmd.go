@@ -442,12 +442,12 @@ func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
 
 	fmt.Println("\n1/4 sign")
 	boxURL, boxHost, boxCo := thisRepoOnBox(branch)
-	// With nobody to answer a prompt, signing's narration is kept and shown only if it fails:
-	// what up says after it is the news. A prompt needs it, so then it streams as before.
+	// With nobody to answer a prompt, signing's narration is not printed: what up says after it
+	// is the news, and a failure says what went wrong in its own error, git's last lines included.
+	// A prompt needs the narration, so then it streams.
 	var signOut io.Writer = os.Stdout
-	var signLog bytes.Buffer
 	if flagYes || unattended {
-		signOut = &signLog
+		signOut = io.Discard
 	}
 	res, err := signWorktree(SignOpts{
 		Branch:            branch,
@@ -466,7 +466,6 @@ func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
 		Out:    signOut,
 	})
 	if err != nil {
-		os.Stdout.Write(signLog.Bytes())
 		return err
 	}
 	if res.Cancelled {
