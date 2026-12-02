@@ -197,6 +197,13 @@ opens each as a draft PR. The model and its decisions: `docs/specs/tickets.md`, 
   the worktree, or leave the new `ticket.md` beside the old `withdrawn.md`, a fresh assignment that
   reads as withdrawn. The refusal prints the commands that clear all three, which deletes that
   agent's work.
+- **Work done in a session with the operator is a ticket too.** The skill tells a box agent the
+  operator works with directly to set it up as `sand new` would: a Jira key or the next task
+  number (the run board's rule, and it bumps `task-number`), the worktree and branch, and a
+  `ticket.md` with `agent: local`. Then the run board shows it, dispatch audits and reviews it,
+  and merged cleanup takes it. Two differences, both on purpose: no session is resumed with the
+  checks' findings, so the agent reads `audit.md` and `peer-review.md` itself; and the Mac never
+  approved it, so its PR waits for Up or `sand up`, the right gate for work done by hand.
 - **A merged ticket's worktree and branch are removed, from the Mac.** The box cannot see a merge:
   it has no `gh`, and a squash leaves nothing in its git. So `cleanMerged` asks GitHub for each
   live assignment's merged PR, by its branch, and removes the worktree and branch only when the

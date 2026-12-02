@@ -149,6 +149,55 @@ this file.
 
 `sand pr create` on the Mac may start you only to draft that PR, one agent per branch without a PR, all at once. Its prompt names the optional issue path and required output files: `issue-<n>/` for a branch named for an issue, else `pr-draft/<branch>/`. Nothing is opened until the user has read the draft and runs `sand up`. Load the voice skill's `pr-description` register, including `~/.claude/voice/rules.md`, `~/.claude/voice/voice.md` and matching corpus samples. Inspect the complete branch diff and commit history plus the issue when one is linked. Write one line to `pr-title.txt` and proper GitHub Markdown to `pr-description.md`, preserving useful code fences. Do not edit code or commit during that run.
 
+## Working a ticket yourself, with the operator
+
+When the operator works a ticket with you directly, in a session rather than through `sand new`,
+set it up the way `sand new` does, so the run board shows it, the dispatcher audits and reviews
+it, and the Mac publishes and later cleans it up. Do this before writing any code:
+
+1. **The key.** A Jira key if the operator gives one (`APER-130`). Otherwise a task number: one
+   more than the highest numeric key in use under `~/.sand/<owner>/<repo>/`, in `tickets/*` and in
+   any CSV under `inbox/` (waiting, `done/` or `rejected/`), and at least `task-number` in that
+   directory if it is there. Then write the number after it to `task-number`, so the run board
+   does not hand yours out again.
+2. **The branch and worktree.** The prefix is the one the other tickets use (look at `branch:`
+   in any `tickets/*/ticket.md`, such as `guy/`). The branch is `<prefix><key>-<summary>`, with a
+   task's key written `task-<n>`, and the summary lowercased with every run of anything but a-z
+   and 0-9 turned into `-`. In `~/projects/<repo>`, run `git fetch origin` and
+   `git worktree add -b <branch> "$HOME/projects/<repo>-worktrees/<key>" origin/main`. Use that
+   absolute path; the dispatcher locks a tree by the path git recorded.
+3. **`ticket.md`**, at `~/.sand/<owner>/<repo>/tickets/<key>/ticket.md`, written through a rename:
+
+   ```markdown
+   ---
+   key: <key>
+   summary: <one line>
+   source: local
+   agent: local
+   tier: opus
+   tier_reason: worked with the operator
+   branch: <branch>
+   worktree: <absolute worktree path>
+   base: origin/main
+   base_commit: <full hash of origin/main when you made the worktree>
+   created_at: <UTC RFC3339>
+   ---
+
+   What the operator asked for, in their words.
+   ```
+
+   `agent: local` is the name your help requests go `from:`. Ask nahid or the operator as any
+   agent would.
+
+Then work in that worktree and commit as you go, as the Tickets section says. When it is done,
+write `pr-title.txt` and `pr-description.md` beside `ticket.md`, and then run
+`~/.sand/bin/sand box dispatch --remote-dir ~/.sand` once. That is the one time you run it: no
+run of yours ends to start it. GLM-5.3 then audits the branch and an Opus reviewer reads it, but
+no session of yours is resumed with their findings. Read `audit.md` and then `peer-review.md` as
+they appear, answer each finding as the Tickets section says, and tell the operator when you are
+done. The PR does not open on its own: the Mac did not assign this ticket, so it waits for the
+operator's Up on the run board or `sand up`.
+
 ## Asking another agent for help
 
 When you are stuck on something another agent could answer, ask rather than guess. Examples are a
@@ -401,7 +450,8 @@ harness skill directory. The Mac writes it there over ssh: the text is compiled 
 any work, so it is the same version as the tool that wrote the prompt you were started with.
 
 Nothing about it is yours to maintain. The `sand` in `~/.sand/bin` on this box is the Mac's
-dispatcher and the Mac's event feed, not a tool for you: never run it, and never write in
+dispatcher and the Mac's event feed, not a tool for you: never run it, except the one dispatch
+"Working a ticket yourself" asks for, and never write in
 `~/.sand/events/`, which holds what the box has to tell the Mac. There is nothing on this box to re-install the skill with,
 this repo needs no checkout here, and editing the file or its link is pointless because the next
 pull overwrites it. If it disagrees with what actually happens, say so and stop rather than
