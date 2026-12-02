@@ -267,7 +267,7 @@ func TestUpOpensAnIssueBranchFromItsDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := upCmd()
-	cmd.SetIn(strings.NewReader("y\n")) // a branch with no PR is asked about even under --yes
+	cmd.SetIn(strings.NewReader("")) // nobody to answer: a draft opens without asking
 	flagYes = true
 	t.Cleanup(func() { flagYes = false })
 	out := captureStdout(t)
@@ -320,8 +320,9 @@ func TestUpOpensAPRForEveryDraft(t *testing.T) {
 	if mustRun(t, dir, "git", "rev-parse", "feature") != featureBefore {
 		t.Error("signed a branch with no draft")
 	}
-	if printed := out(); !strings.Contains(printed, "nothing  feature (no PR): no PR draft at") {
-		t.Errorf("summary does not say why feature was left alone:\n%s", printed)
+	// A branch with no draft gets its PR drafted rather than a "no PR draft" to act on.
+	if printed := out(); !strings.Contains(printed, "started  feature (no PR) drafting its PR") {
+		t.Errorf("summary does not say feature is being drafted:\n%s", printed)
 	}
 }
 
@@ -391,36 +392,6 @@ func TestPRCreateKeepsADraftItCannotRead(t *testing.T) {
 	}
 }
 
-// --yes answers for branches the operator already works with. A branch with no PR is one the
-// box put forward, so opening it shows the title and body and asks, whatever --yes says.
-func TestUpAsksBeforeOpeningAPRUnderYes(t *testing.T) {
-	dir, remote := signRepo(t)
-	base, ghLog := harness(t)
-	_, _, other := boxWithBranches(t, dir, remote, `[]`)
-	commit(t, other, "other.txt", "other\n", "other: work")
-	draft := filepath.Join(base, "o", "r", "pr-draft", "other")
-	if err := os.MkdirAll(draft, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for name, body := range map[string]string{"pr-title.txt": "Other work\n", "pr-description.md": "Does the other thing.\n"} {
-		if err := os.WriteFile(filepath.Join(draft, name), []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	cmd := upCmd()
-	cmd.SetIn(strings.NewReader("n\n"))
-	flagYes = true
-	t.Cleanup(func() { flagYes = false })
-	out := captureStdout(t)
-	_ = runUp(cmd, nil)
-	if strings.Contains(read(t, ghLog), "pr\ncreate") {
-		t.Errorf("opened a PR the operator declined:\n%s", read(t, ghLog))
-	}
-	if !strings.Contains(out(), "Does the other thing.") {
-		t.Errorf("asked without showing the body:\n%s", out())
-	}
-}
-
 // A lookup that never reached the box must not send an agent to the primary checkout, which has
 // some other branch out.
 func TestTargetCheckoutFailsWhenTheBoxDoesNotAnswer(t *testing.T) {
@@ -469,5 +440,41 @@ func TestUpSkipsAPRWithNothingNew(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(ghLog); strings.Count(string(b), "number=42") > 0 {
 		t.Errorf("asked GitHub about #42 anyway:\n%s", b)
+	}
+}
+
+// A branch made on the box by hand, with no ticket, PR or draft, is drafted by up itself, and the
+// next up opens it as a draft PR without asking: nothing between the work and the PR waits on the
+// operator to remember `sand pr create`.
+func TestUpDraftsThenOpensABranchMadeByHand(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, ghLog := harness(t)
+	_, _, other := boxWithBranches(t, dir, remote, `[]`)
+	commit(t, other, "other.txt", "other\n", "other: work")
+	agent := filepath.Join(t.TempDir(), "draft-pr")
+	os.WriteFile(agent, []byte(`#!/bin/sh
+d=$(printf '%s\n' "$@" | sed -n 's|.* to \(.*\)/pr-title.txt.*|\1|p')
+mkdir -p "$d"
+echo "Title for $(git branch --show-current)" > "$d/pr-title.txt"
+echo "Body." > "$d/pr-description.md"
+`), 0o755)
+	cmd := upCmd()
+	flagAgent = agent
+	cmd.SetIn(strings.NewReader("")) // nobody to answer
+	out := captureStdout(t)
+	runUp(cmd, nil)
+	if printed := out(); !strings.Contains(printed, "started  other (no PR)") {
+		t.Errorf("up did not start drafting other:\n%s", printed)
+	}
+	waitForRuns(t, base)
+	cmd = upCmd()
+	flagAgent = agent
+	cmd.SetIn(strings.NewReader(""))
+	out = captureStdout(t)
+	runUp(cmd, nil)
+	printed := out()
+	log := read(t, ghLog)
+	if !strings.Contains(log, "--head\nother\n") || !strings.Contains(log, "\n--draft\n") {
+		t.Errorf("the second up did not open other's draft as a draft PR:\n%s\n%s", printed, log)
 	}
 }

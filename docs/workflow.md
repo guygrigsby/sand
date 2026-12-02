@@ -24,6 +24,12 @@ branch without one.
   what to fix, then run the same command again, and the rerun redoes only what is left, because
   signed commits stay put and posted replies are recognised. The exit status is a failure if any
   branch failed, so a shortcut does not read as a clean run.
+- **`up` drafts and opens a branch made by hand.** A box branch with no PR, no ticket and no draft,
+  as an agent working with Guy leaves, used to stop at "no PR draft; `sand pr create` drafts one",
+  and then asked before opening. Now `up` starts the drafting agent `pr create` uses, and the next
+  `up` opens the draft as a draft PR without asking. Every PR sand opens is a draft, which asks
+  nobody for review until Guy marks it ready, so running `up` is yes enough. A ticket with no
+  draft is left alone: that is its agent not being done.
 - **`up` skips a PR's branch with nothing to do.** When the box's head is the PR's head on GitHub
   there is nothing to sign, push or verify, and with no reply drafted nothing to post, so the
   branch is a `nothing` line in the summary without an import, a fetch or a GitHub query. Which

@@ -115,7 +115,7 @@ func loadPRDraft(cfg Config, target Target, requireTitle bool) (prDraft, error) 
 	defer os.RemoveAll(dir)
 	body, err := os.ReadFile(filepath.Join(dir, "pr-description.md"))
 	if err != nil || strings.TrimSpace(string(body)) == "" {
-		return prDraft{}, fmt.Errorf("%w: no PR draft at %s:%s; `sand pr create` drafts one", errNothingToDo, cfg.Host, remote)
+		return prDraft{}, fmt.Errorf("%w: no PR draft at %s:%s; `sand pr create` drafts one", errNoDraft, cfg.Host, remote)
 	}
 	title := target.Title
 	if b, titleErr := os.ReadFile(filepath.Join(dir, "pr-title.txt")); titleErr == nil {
@@ -145,10 +145,8 @@ func createPullRequest(target Target, description []byte) (Target, error) {
 	}
 	args := []string{"pr", "create", "--repo", target.Slug(), "--head", target.Branch, "--base", flagBase,
 		"--title", target.Title, "--body-file", body}
-	// An assignment's PR asks nobody for review until the operator has read it.
-	if target.Ticket != "" {
-		args = append(args, "--draft")
-	}
+	// Every PR sand opens is a draft, which asks nobody for review until the operator has read it.
+	args = append(args, "--draft")
 	url, err := gh(args...)
 	if err != nil {
 		return Target{}, err
@@ -162,3 +160,7 @@ func createPullRequest(target Target, description []byte) (Target, error) {
 	}
 	return created, nil
 }
+
+// errNoDraft is a branch with no PR draft written yet: nothing to open, and for a branch with no
+// ticket, something up can start an agent to write.
+var errNoDraft = fmt.Errorf("%w", errNothingToDo)

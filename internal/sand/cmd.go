@@ -363,7 +363,23 @@ func runUp(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		return handToFixer(b, runUpTarget(cmd, nil, &target))
+		err = handToFixer(b, runUpTarget(cmd, nil, &target))
+		// A branch made by hand, with no ticket and no draft: start the agent that drafts its PR,
+		// and the next up opens it. A ticket's missing draft is its agent not being done yet.
+		if errors.Is(err, errNoDraft) && target.Ticket == "" && !flagDryRun {
+			job, derr := draftPR(cfg, b)
+			if derr != nil || job == nil {
+				return cmp.Or(derr, err)
+			}
+			if err := ensureRemoteSkill(cfg, io.Discard); err != nil {
+				return err
+			}
+			if serr := startAgent(job.run); !errors.Is(serr, errStarted) {
+				return serr
+			}
+			return fmt.Errorf("%w drafting its PR; the next up opens it", errStarted)
+		}
+		return err
 	})
 }
 
@@ -383,7 +399,7 @@ func handToFixer(b boxBranch, err error) error {
 	if ferr != nil {
 		return fmt.Errorf("%w\n(could not hand it to %s: %v)", err, fixerName, ferr)
 	}
-	return fmt.Errorf("%w: %s", errStarted, msg)
+	return fmt.Errorf("%w %s", errStarted, msg)
 }
 
 func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
@@ -449,11 +465,10 @@ func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
 	if flagDryRun {
 		fmt.Println("dry run: nothing gets rewritten, pushed or posted")
 	}
-	// A branch with no PR is one the box put forward, so opening it is asked whatever --yes says:
-	// that flag answers for work the operator already has a PR for. A ticket's is the exception:
-	// the operator confirmed the ticket at intake, its audit has been answered, and it opens as a
-	// draft, which asks nobody for review until the operator marks it ready (ADR 0001).
-	unattended := create && target.Ticket != ""
+	// A branch with no PR opens as a draft, which asks nobody for review until the operator marks
+	// it ready, so running up is enough of a yes for it, as it is for a ticket's (ADR 0001). It
+	// used to ask whatever --yes said, and a branch made on the box by hand sat there until asked.
+	unattended := create
 	if create && !unattended && !flagDryRun && !confirm(bufio.NewReader(cmd.InOrStdin()), os.Stdout,
 		fmt.Sprintf("\nSign and push %s and open it as a PR with the title and body above?", branch)) {
 		return fmt.Errorf("%w: not opened", errNothingToDo)

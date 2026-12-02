@@ -114,8 +114,9 @@ checkout and its worktrees, which is what makes the commands safe to bind to a k
 current branch does not matter. One branch failing does not stop the others; the run ends with a
 line per branch, and a failed one says what to fix before running it again. A number or a PR URL
 works on that PR alone. `up` asks nothing for a branch that has a PR, since running it is your
-yes; `--yes=false` brings the question back. A branch without a PR that is not a ticket's shows
-what would be opened and asks. A ticket's draft PR opens without asking at all, since you
+yes; `--yes=false` brings the question back. A branch without a PR or a ticket, made on the box
+by hand, gets its PR drafted by an agent that `up` starts, and the next `up` opens it as a draft
+PR without asking. A ticket's draft PR opens without asking at all, since you
 confirmed the ticket at intake and it opens as a draft. The one question left under any flag is
 the offer to repair a branch whose commits duplicate ones already pushed.
 
