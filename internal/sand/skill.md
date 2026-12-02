@@ -155,14 +155,14 @@ When the operator works a ticket with you directly, in a session rather than thr
 set it up the way `sand new` does, so the run board shows it, the dispatcher audits and reviews
 it, and the Mac publishes and later cleans it up. Do this before writing any code:
 
-1. **The key.** A Jira key if the operator gives one (`APER-130`). Otherwise a task number: one
-   more than the highest numeric key in use under `~/.sand/<owner>/<repo>/`, in `tickets/*` and in
-   any CSV under `inbox/` (waiting, `done/` or `rejected/`), and at least `task-number` in that
-   directory if it is there. Then write the number after it to `task-number`, so the run board
-   does not hand yours out again. Do both holding `task-number.lock` in that directory, which the
-   run board takes too: create it only if it is not there (`( set -C; : > task-number.lock )`),
-   wait and try again if it is, remove one older than a minute as left by a holder that died, and
-   remove yours when done.
+1. **The key.** A Jira key if the operator gives one (`APER-130`). Otherwise a task number, which
+   is the box's, shared by every repo: holding `~/.sand/task-number.lock`, take the highest of
+   `~/.sand/task-number` and one more than every numeric key in use under `~/.sand/*/*/`, in
+   `tickets/*` and in any CSV under `inbox/` (waiting, `done/` or `rejected/`). Create
+   `tickets/<n>/` in your repo, write `n+1` to `task-number`, and remove the lock. The run board
+   takes the same lock. Take it with `( set -C; : > ~/.sand/task-number.lock )`, waiting a moment
+   and trying again while it is there. A lock older than 30 seconds was left by a holder that
+   died: remove it and take it again.
 2. **The branch and worktree.** The prefix is the one the other tickets use (look at `branch:`
    in any `tickets/*/ticket.md`, such as `guy/`). The branch is `<prefix><key>-<summary>`, with a
    task's key written `task-<n>`, and the summary lowercased with every run of anything but a-z
