@@ -161,7 +161,7 @@ it, and the Mac publishes and later cleans it up. Do this before writing any cod
    `tickets/*` and in any CSV under `inbox/` (waiting, `done/` or `rejected/`). Create
    `tickets/<n>/` in your repo, write `n+1` to `task-number`, and remove the lock. The run board
    takes the same lock. Take it with `( set -C; : > ~/.sand/task-number.lock )`, waiting a moment
-   and trying again while it is there. A lock older than 30 seconds was left by a holder that
+   and trying again while it is there. A lock older than 60 seconds was left by a holder that
    died: remove it and take it again.
 2. **The branch and worktree.** The prefix is the one the other tickets use (look at `branch:`
    in any `tickets/*/ticket.md`, such as `guy/`). The branch is `<prefix><key>-<summary>`, with a
