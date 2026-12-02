@@ -956,3 +956,18 @@ func TestUpOpenOnlyRefusesABranchWithAPR(t *testing.T) {
 		t.Errorf("went on to the reply path:\n%s", b)
 	}
 }
+
+// run.md is YAML, which quotes a task's numeric key, `ticket: "10000"`. The audit gate matched the
+// line exactly and read every task's checks as forged, so no task's PR could open.
+func TestCheckAuditPassesATaskWithANumericKey(t *testing.T) {
+	base, _ := harness(t)
+	auditDone(t, base, "10000")
+	runs, _ := filepath.Glob(filepath.Join(base, "o", "r", "runs", "*", "run.md"))
+	for _, r := range runs {
+		os.WriteFile(r, []byte(strings.Replace(read(t, r), "ticket: 10000", `ticket: "10000"`, 1)), 0o644)
+	}
+	cfg, _ := Resolve(flagHost, flagRemoteDir)
+	if err := checkAudit(cfg, Target{Owner: "o", Repo: "r", Ticket: "10000"}); err != nil {
+		t.Errorf("a task's answered checks: %v", err)
+	}
+}

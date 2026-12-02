@@ -632,7 +632,8 @@ func moveInbox(cfg Config, inbox, f, to, why string) {
 func checkAudit(cfg Config, target Target) error {
 	dir := target.ticketPath(cfg.RemoteDir, target.Ticket)
 	runs := remoteQuote(path.Join(cfg.RemoteDir, segment(target.Owner), segment(target.Repo), "runs"))
-	ticket := shellQuote("ticket: " + target.Ticket)
+	// run.md is YAML, which quotes a key that reads as a number: a task's is `ticket: "10000"`.
+	ticket := "-e " + shellQuote("ticket: "+target.Ticket) + " -e " + shellQuote(`ticket: "`+target.Ticket+`"`)
 	id := `[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]`
 	// check prints where one branch check stands and returns 1, or returns 0 when it is answered.
 	check := `check() { n=$1 h=$2; ` +
