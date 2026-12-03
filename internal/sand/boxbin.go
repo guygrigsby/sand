@@ -129,3 +129,20 @@ func kickDispatch(cfg Config) error {
 	}
 	return nil
 }
+
+// writeRoster puts the agents where the run board reads them, ~/.sand/roster, one `name tier` a
+// line and nahid last, so the page keeps no copy of its own to drift from roster.go.
+func writeRoster(cfg Config) error {
+	var b strings.Builder
+	for _, a := range roster {
+		fmt.Fprintf(&b, "%s %s\n", a.Name, a.Tier)
+	}
+	fmt.Fprintf(&b, "%s fable\n", fixerName)
+	q := remoteQuote(cfg.RemoteDir)
+	cmd := boxShell(cfg.Host, "mkdir -p "+q+" && cat > "+q+"/.roster.tmp && mv "+q+"/.roster.tmp "+q+"/roster")
+	cmd.Stdin = strings.NewReader(b.String())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("writing the roster on %s: %w (%s)", cfg.Host, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}

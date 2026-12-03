@@ -141,3 +141,18 @@ func TestBoxBinaryChecksumIsBounded(t *testing.T) {
 		t.Fatal("a FIFO in place of the box's sand hung the install")
 	}
 }
+
+// The roster goes to the box with the skill, so the run board reads the agents from sand rather
+// than keeping a copy that drifts: one `name tier` a line, nahid last.
+func TestTheRosterIsWrittenToTheBox(t *testing.T) {
+	base, _ := harness(t)
+	cfg, _ := Resolve(flagHost, flagRemoteDir)
+	if err := writeRoster(cfg); err != nil {
+		t.Fatal(err)
+	}
+	got := read(t, filepath.Join(base, "roster"))
+	lines := strings.Split(strings.TrimSpace(got), "\n")
+	if len(lines) != len(roster)+1 || lines[0] != "marid opus" || lines[len(lines)-1] != "nahid fable" || !strings.Contains(got, "sobek sonnet\n") {
+		t.Errorf("roster:\n%s", got)
+	}
+}

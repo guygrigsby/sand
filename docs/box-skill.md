@@ -6,6 +6,10 @@ It is `go:embed`ed into the binary, which is why it lives in the package and not
 directory: the text travels with the tool, so it can never be a different version from the tool
 it describes.
 
+The roster travels with the skill too: `~/.sand/roster`, one `name tier` a line with nahid last
+as `nahid fable`, written whenever the skill is and whenever watch connects. The run board reads
+it, so it keeps no copy of `roster.go` to fall behind a rename, as `djinn` to `sobek` showed.
+
 The box's own sand travels the same way. It is the Linux build of the Mac's version, used only
 for `sand box dispatch` (ADR 0002) and `sand box events` (ADR 0003). `make install` and `install.sh` put the Linux builds beside the
 Mac's binary, and every agent start copies the one for the box's architecture to

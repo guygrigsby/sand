@@ -922,6 +922,9 @@ func ensureRemoteSkill(cfg Config, out io.Writer) error {
 			warn(err.Error())
 		}
 	}
+	if err := writeRoster(cfg); err != nil {
+		warn(err.Error())
+	}
 	if len(got.Absent) == len(harnesses) {
 		// The file is there and nothing reads it. The agent still starts, since it may be
 		// reachable over a PATH this check knows nothing about, but it starts uninstructed.
