@@ -1423,3 +1423,21 @@ func TestTheDiffstatIsWhatTheBranchAdds(t *testing.T) {
 		t.Errorf("the diffstat is not what the branch adds:\n%s", got)
 	}
 }
+
+// The merged-in parent must be a commit on the base, not any branch that contains the base: an
+// agent could merge a branch of its own, built on main, and have its commits pass as "the merge".
+func TestSignMergeOfRefusesABranchThatOnlyContainsTheBase(t *testing.T) {
+	dir, _ := signRepo(t)
+	mustRun(t, dir, "git", "switch", "--quiet", "feature")
+	prHead := mustRun(t, dir, "git", "rev-parse", "HEAD")
+	mustRun(t, dir, "git", "switch", "--quiet", "-c", "smuggled", "origin/main")
+	commit(t, dir, "evil.txt", "unreviewed\n", "smuggled: extra work")
+	mustRun(t, dir, "git", "switch", "--quiet", "feature")
+	mustRun(t, dir, "git", "merge", "--quiet", "--no-ff", "-m", "merge main", "smuggled")
+	var out strings.Builder
+	o := signOpts(&out, "")
+	o.Branch, o.MergeOf, o.DryRun = "feature", prHead, true
+	if _, err := Sign(o); err == nil || !strings.Contains(err.Error(), "merge of") {
+		t.Errorf("signed a merge of a branch that only contains main: %v", err)
+	}
+}

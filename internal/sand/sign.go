@@ -1357,7 +1357,10 @@ func checkMergeOf(g gitCmd, head, prHead, base string) error {
 	if len(f) != 3 || f[1] != prHead {
 		return refuse
 	}
-	if exec.Command("git", "merge-base", "--is-ancestor", base, f[2]).Run() != nil {
+	// The merged-in parent is a commit on the base, as the Mac fetched it: the box merged an
+	// origin/<base> no newer than that. Containing the base is not enough, since any branch the
+	// agent built on main contains it.
+	if exec.Command("git", "merge-base", "--is-ancestor", f[2], base).Run() != nil {
 		return refuse
 	}
 	return nil
