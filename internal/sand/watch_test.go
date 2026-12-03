@@ -179,6 +179,10 @@ func TestAWithdrawalClosesTheTicketsPR(t *testing.T) {
 	t.Setenv("GH_PR_LIST", writeTemp(t, `[{"number":3445,"url":"https://github.com/o/r/pull/3445","headRefName":"guy/APT-549-fix"}]`))
 	e := Event{Type: "ticket.withdrawn", Repo: "o/r", Ticket: "APT-549"}
 	show := func(string, string) error { return nil }
+	var asked []string
+	saved := askOperator
+	askOperator = func(msg string) (bool, error) { asked = append(asked, msg); return true, nil }
+	t.Cleanup(func() { askOperator = saved })
 	if err := handleEvent(cfg, e, show, &publishAsks{}); err != nil {
 		t.Fatal(err)
 	}
@@ -191,6 +195,10 @@ func TestAWithdrawalClosesTheTicketsPR(t *testing.T) {
 	}
 	if !strings.Contains(read(t, ghLog), "close\n3445\n") {
 		t.Errorf("did not close #3445:\n%s", read(t, ghLog))
+	}
+	// withdrawn.md and the event are box text, so the close is the operator's, in a dialog.
+	if len(asked) != 1 || !strings.Contains(asked[0], "#3445") || !strings.Contains(asked[0], "APT-549") {
+		t.Errorf("asked %q", asked)
 	}
 	if got := read(t, filepath.Join(tdir, "publish.md")); !strings.Contains(got, "outcome: closed") || !strings.Contains(got, "pull/3445") {
 		t.Errorf("publish.md: %q", got)
@@ -220,5 +228,26 @@ func TestAWithdrawalClosesOnlyWhatTheMacOpened(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(ghLog); strings.Contains(string(b), "close") {
 		t.Errorf("closed a PR the Mac did not open here:\n%s", b)
+	}
+}
+
+// A withdrawal the operator declines in the dialog closes nothing.
+func TestAWithdrawalDeclinedClosesNothing(t *testing.T) {
+	base, ghLog := harness(t)
+	t.Setenv("SAND_BRANCH_PREFIX", "guy")
+	t.Setenv("SAND_CHECKOUTS", "o/r=/mac/r")
+	cfg, _ := Resolve(flagHost, flagRemoteDir)
+	recordOpened("o/r", "APT-1", 7)
+	td := filepath.Join(base, "o", "r", "tickets", "APT-1")
+	os.MkdirAll(td, 0o755)
+	os.WriteFile(filepath.Join(td, "ticket.md"), []byte("---\nkey: APT-1\nbranch: guy/APT-1-fix\n---\n"), 0o644)
+	os.WriteFile(filepath.Join(td, "withdrawn.md"), []byte("---\nreason: x\n---\n"), 0o644)
+	t.Setenv("GH_PR_LIST", writeTemp(t, `[{"number":7,"url":"https://github.com/o/r/pull/7","headRefName":"guy/APT-1-fix"}]`))
+	saved := askOperator
+	askOperator = func(string) (bool, error) { return false, nil }
+	t.Cleanup(func() { askOperator = saved })
+	handleEvent(cfg, Event{Type: "ticket.withdrawn", Repo: "o/r", Ticket: "APT-1"}, func(string, string) error { return nil }, &publishAsks{})
+	if b, _ := os.ReadFile(ghLog); strings.Contains(string(b), "close") {
+		t.Errorf("closed a PR the operator declined to close:\n%s", b)
 	}
 }

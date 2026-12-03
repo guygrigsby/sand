@@ -228,7 +228,7 @@ func handleEvent(cfg Config, e Event, show func(title, msg string) error, asks *
 	case "publish.requested":
 		return publishTicket(cfg, e, show, asks)
 	case "ticket.withdrawn":
-		return closeWithdrawn(cfg, e, show)
+		return closeWithdrawn(cfg, e, show, asks)
 	case "inbox.waiting":
 		return nil // every event starts a sweep, and the sweep takes uploads (ADR 0004)
 	}

@@ -326,7 +326,8 @@ restarts when it dies, logging to `~/Library/Logs/sand-watch.log`. Per event:
 - `inbox.waiting`: nothing of its own. It starts a sweep, and the sweep takes the upload.
 - `publish.requested`, the run board's Up: see below.
 - `ticket.withdrawn`, written by the run board after `withdrawn.md`: once the box shows the
-  withdrawal, the PR this Mac recorded opening for the ticket (`~/.local/state/sand/opened/`,
+  withdrawal, and once Guy says yes in a dialog, since closing is an action and both are box
+  text, the PR this Mac recorded opening for the ticket (`~/.local/state/sand/opened/`,
   written when `up` sees it open) is closed with "Withdrawn on the run board.", and `publish.md`
   says `outcome: closed`. Nothing else: a GLM-5.3 review found the first version closed any open
   PR on a branch named for the key, in any repo gh could reach, on `withdrawn.md` that any agent
@@ -389,7 +390,7 @@ A ticket it had to leave is reported once per watch process.
 - **A publish that failed is not retried on its own.** A missing `jira_url` would otherwise fail
   every minute. Up on the run board sets the `publish.md` aside, and the next sweep tries again.
 - **Up approves what intake did not.** For a ticket assigned before the ledger, or from another
-  Mac, Up asks in a dialog whether to approve that ticket, by key. Approve records it, and the
+  Mac, Up asks in a dialog whether to approve that ticket, by key and summary. Approve records it, and the
   sweep publishes it. Dialogs are rationed, one per ticket in ten minutes and six an hour, since
   any agent can write the request. While one is open, watch reads no other events; they wait in
   the spool.

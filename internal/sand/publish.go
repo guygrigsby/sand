@@ -97,14 +97,17 @@ func publishTicket(cfg Config, e Event, show func(title, msg string) error, asks
 	td := path.Join(cfg.RemoteDir, e.Repo, "tickets", e.Ticket)
 	q := remoteQuote(td)
 	out, err := readBox(cfg, "td="+q+`; [ -f "$td/ticket.md" ] && [ ! -e "$td/withdrawn.md" ] && [ ! -e "$td/merged.md" ] && `+
-		`{ echo live; sed -n '2,/^---$/s/^outcome: //p' "$td/publish.md" 2>/dev/null; }; true`)
+		`{ echo live; printf 'published=%s\n' "$(sed -n '2,/^---$/s/^outcome: //p' "$td/publish.md" 2>/dev/null)"; `+
+		`printf 'summary=%s\n' "$(sed -n '2,/^---$/s/^summary: //p' "$td/ticket.md" | head -c 300)"; }; true`)
 	if err != nil {
 		return fmt.Errorf("reading ticket %s: %w", e.Ticket, err)
 	}
-	live, published, _ := strings.Cut(strings.TrimSpace(out), "\n")
-	if live != "live" {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) < 3 || lines[0] != "live" {
 		return nil
 	}
+	published := strings.TrimPrefix(lines[1], "published=")
+	summary := plainLine(strings.Trim(strings.TrimPrefix(lines[2], "summary="), `"`))
 	if isApproved(e.Repo, e.Ticket) {
 		// Any outcome is set aside, a forged one included, so box text cannot pin a ticket past Up.
 		// The sweep then asks GitHub, which is where an open PR is known.
@@ -119,7 +122,9 @@ func publishTicket(cfg Config, e Event, show func(title, msg string) error, asks
 	if _, err := checkoutFor(cfg, e.Repo); err != nil {
 		return show(e.Repo, fmt.Sprintf("%s: the run board asked for its PR, and %v", e.Ticket, err))
 	}
-	ok, err := askOperator(fmt.Sprintf("Approve %s in %s? Its draft PR opens on its own once its checks are answered.", e.Ticket, e.Repo))
+	// The summary is the box's word for what the ticket is, shown plain: better than a bare key,
+	// which is easy to approve out of habit.
+	ok, err := askOperator(fmt.Sprintf("Approve %s in %s, %q? Its draft PR opens on its own once its checks are answered.", e.Ticket, e.Repo, summary))
 	if err != nil {
 		return err
 	}
@@ -222,7 +227,7 @@ func runSand(dir string, args ...string) (string, error) {
 // this Mac recorded opening for the ticket is closed, with a comment saying why, and publish.md
 // records it. withdrawn.md and the event are box text, so they close nothing else: no PR in a
 // repo the Mac does not check out, no PR it did not open, no branch that is not the ticket's.
-func closeWithdrawn(cfg Config, e Event, show func(title, msg string) error) error {
+func closeWithdrawn(cfg Config, e Event, show func(title, msg string) error, asks *publishAsks) error {
 	mine := openedPR(e.Repo, e.Ticket)
 	if mine == 0 || !slices.Contains(checkoutRepos(cfg), e.Repo) {
 		return nil
@@ -247,6 +252,15 @@ func closeWithdrawn(cfg Config, e Event, show func(title, msg string) error) err
 	for _, pr := range open {
 		if pr.HeadRefName != branch || pr.Number != mine {
 			continue
+		}
+		// Closing a PR is an action on GitHub, and withdrawn.md and the event are box text, so it
+		// is the operator's, in a dialog, rationed as the others are.
+		if !asks.due("close " + e.Repo + " " + e.Ticket) {
+			return nil
+		}
+		ok, err := askOperator(fmt.Sprintf("%s in %s was withdrawn on the run board. Close #%d?", e.Ticket, e.Repo, pr.Number))
+		if err != nil || !ok {
+			return err
 		}
 		if _, err := gh("pr", "close", strconv.Itoa(pr.Number), "-R", e.Repo, "--comment", "Withdrawn on the run board."); err != nil {
 			return fmt.Errorf("closing #%d: %w", pr.Number, err)

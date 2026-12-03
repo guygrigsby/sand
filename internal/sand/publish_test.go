@@ -60,7 +60,7 @@ func publishBox(t *testing.T) string {
 	d := filepath.Join(base, "o", "r", "tickets", "PLAT-7")
 	os.MkdirAll(d, 0o755)
 	for name, body := range map[string]string{
-		"ticket.md":    "---\nkey: PLAT-7\nagent: djinn\nbranch: guy/PLAT-7-fix-it\n---\n",
+		"ticket.md":    "---\nkey: PLAT-7\nsummary: Fix it\nagent: djinn\nbranch: guy/PLAT-7-fix-it\n---\n",
 		"pr-title.txt": "Fix it\n", "pr-description.md": "Fixes it.\n",
 	} {
 		os.WriteFile(filepath.Join(d, name), []byte(body), 0o644)
@@ -84,7 +84,7 @@ func TestUpAsksToApproveAnUnapprovedTicket(t *testing.T) {
 		if err := handleEvent(cfg, e, func(string, string) error { return nil }, &publishAsks{}); err != nil {
 			t.Fatal(err)
 		}
-		if len(asked) != 1 || !strings.Contains(asked[0], "Approve PLAT-7 in o/r") {
+		if len(asked) != 1 || !strings.Contains(asked[0], "Approve PLAT-7 in o/r") || !strings.Contains(asked[0], "Fix it") {
 			t.Errorf("yes=%v: asked %q", yes, asked)
 		}
 		if isApproved("o/r", "PLAT-7") != yes {
