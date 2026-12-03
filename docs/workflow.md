@@ -287,8 +287,10 @@ each step, so a second dispatch over the same files does nothing:
 - **nahid also clears a box tree that up refused.** When signing is refused because the box's
   checkout has uncommitted tracked files, `up` writes a fix request under `fixes/<id>/`, starts a
   dispatch and says nahid has it, at most once an hour a branch. The dispatcher starts nahid in
-  the tree git records for the branch only when no process has its working directory inside it,
-  since an interactive session holds no lock and its edits are work in progress. nahid stashes
+  the tree git records for the branch only when no process has its working directory inside it
+  and no tracked change is under ten minutes old, since an interactive session holds no lock and
+  an editor can work from anywhere. A tree gets two such runs a day at most, counted from the
+  runs, because any agent can write a request. nahid stashes
   the changes, never commits or discards them, and writes `fix.md` with how to restore them; the
   next `up` signs. Guy chose stash over commit: a commit would sign work nobody meant to commit,
   past the audit and the peer review.

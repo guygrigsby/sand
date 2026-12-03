@@ -171,7 +171,7 @@ func stepFixRequest(base string, repo Target, dir string, out io.Writer) error {
 	}
 	req := readFile(filepath.Join(dir, "request.md"))
 	branch, worktree, problem := frontMatterValue(req, "branch"), frontMatterValue(req, "worktree"), frontMatterValue(req, "problem")
-	if !fixProblems[problem] || branch == "" || worktree == "" || strings.HasPrefix(branch, "-") {
+	if !fixProblems[problem] || worktree == "" || !validBranch(branch) {
 		return nil
 	}
 	co := dispatchCheckout(worktree)
@@ -179,8 +179,12 @@ func stepFixRequest(base string, repo Target, dir string, out io.Writer) error {
 	if err != nil || strings.TrimSpace(string(current)) != branch {
 		return nil // not the tree the Mac named, or gone; nothing to fix there
 	}
-	if treeInUse(co.dir) {
+	if treeInUse(co.dir) || treeFreshlyEdited(co.dir) {
 		return nil // someone is working there; the next dispatch looks again
+	}
+	// Any agent can write a request, so a tree gets two of nahid's runs a day, counted from the runs.
+	if treeFixRuns(base, repo, co.dir, 24*time.Hour) >= maxFixes {
+		return writeAtomic(filepath.Join(dir, "fix-run.md"), "---\nrun: none\nwhy: two fixes on this tree in a day already\n---\n")
 	}
 	id, session := runID(), newSessionID()
 	run := AgentRun{
@@ -226,4 +230,39 @@ func fixTreePrompt(worktree, branch, requestDir, why string) string {
 		"change. Write %s/fix.md: which files were stashed, the stash's ref and how to restore it "+
 		"(`git stash pop`), in a few lines. Never run sand, gh or git push.",
 		fixerName, branch, worktree, why, fixerName, time.Now().UTC().Format(time.RFC3339), requestDir)
+}
+
+// freshEdit is how recent a tracked change has to be for its tree to count as being worked on.
+const freshEdit = 10 * time.Minute
+
+// treeFreshlyEdited reports whether any tracked change in dir is newer than freshEdit: an editor or
+// a session can work on a tree from outside it, holding no lock and no working directory there.
+func treeFreshlyEdited(dir string) bool {
+	out, err := exec.Command("git", "-C", dir, "diff", "--name-only", "HEAD").Output()
+	if err != nil {
+		return true // cannot tell, so do not touch it
+	}
+	for f := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		if f == "" {
+			continue
+		}
+		if fi, err := os.Stat(filepath.Join(dir, f)); err == nil && time.Since(fi.ModTime()) < freshEdit {
+			return true
+		}
+	}
+	return false
+}
+
+// treeFixRuns is how many of nahid's runs worked in tree within the last window, by their records.
+func treeFixRuns(base string, repo Target, tree string, window time.Duration) int {
+	runs, _ := filepath.Glob(filepath.Join(base, repo.Owner, repo.Repo, "runs", "*", "run.md"))
+	n := 0
+	for _, r := range runs {
+		rec := readFile(r)
+		started, err := time.Parse(time.RFC3339, frontMatterValue(rec, "started_at"))
+		if frontMatterValue(rec, "kind") == "fix" && frontMatterValue(rec, "checkout") == tree && err == nil && time.Since(started) < window {
+			n++
+		}
+	}
+	return n
 }

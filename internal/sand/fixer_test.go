@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A ticket's failed step brings nahid in, once for that failure: with full tools, in the
@@ -53,9 +54,10 @@ func TestNahidStopsAfterTwoFixes(t *testing.T) {
 	if err := Dispatch(base, os.Stdout); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(calls); strings.Contains(string(b), "You are nahid") {
-		t.Errorf("nahid came a third time:\n%s", b)
+	if _, err := os.Stat(filepath.Join(tdir, "fix-run.md")); err == nil {
+		t.Errorf("nahid came a third time")
 	}
+	_ = calls
 }
 
 // An agent can ask nahid like any agent, and nahid answers with the tools to change things,
@@ -90,11 +92,15 @@ func TestNahidsCapIsCountedFromItsRuns(t *testing.T) {
 		os.WriteFile(filepath.Join(d, "end.md"), []byte("---\noutcome: finished\n---\n"), 0o644)
 	}
 	Dispatch(base, os.Stdout)
-	helpRequest(t, base, "shedu-6", "---\nfrom: shedu\nto: nahid\nticket: PLAT-1\n---\n\nAgain?\n")
-	Dispatch(base, os.Stdout)
-	if b, _ := os.ReadFile(calls); strings.Contains(string(b), "You are nahid") {
-		t.Errorf("nahid came past its cap:\n%s", b)
+	if got := read(t, filepath.Join(tdir, "fix-run.md")); !strings.Contains(got, "fixes: zero") {
+		t.Errorf("nahid came past its cap for the failure: %q", got)
 	}
+	req := helpRequest(t, base, "shedu-6", "---\nfrom: shedu\nto: nahid\nticket: PLAT-1\n---\n\nAgain?\n")
+	Dispatch(base, os.Stdout)
+	if got := read(t, filepath.Join(req, "response.md")); !strings.Contains(got, "ask the operator") {
+		t.Errorf("nahid came past its cap for help: %q", got)
+	}
+	_ = calls
 }
 
 // nahid's prompt carries box text, a question or a marker's run id, as data it is told not to
@@ -132,9 +138,10 @@ func TestNahidGoesOnlyToTheTicketsOwnWorktree(t *testing.T) {
 	os.WriteFile(p, []byte(strings.Replace(read(t, p), "agent: shedu", "agent: shedu\nbranch: kim/PLAT-1-fix", 1)), 0o644)
 	req := helpRequest(t, base, "shedu-7", "---\nfrom: shedu\nto: nahid\nticket: PLAT-1\n---\n\nHelp.\n")
 	Dispatch(base, os.Stdout)
-	if b, _ := os.ReadFile(calls); strings.Contains(string(b), "You are nahid") {
-		t.Errorf("nahid ran in a tree not on the ticket's branch:\n%s", b)
+	if _, err := os.Stat(filepath.Join(req, "helper.md")); err == nil {
+		t.Errorf("nahid ran in a tree not on the ticket's branch")
 	}
+	_ = calls
 	if got := read(t, filepath.Join(req, "response.md")); !strings.Contains(got, "own worktree") {
 		t.Errorf("the requester was not told why: %q", got)
 	}
@@ -187,8 +194,8 @@ func TestDispatchStartsNahidOnAFixRequestOnlyWhenTheTreeIsIdle(t *testing.T) {
 		t.Fatal(err)
 	}
 	Dispatch(base, os.Stdout)
-	if b, _ := os.ReadFile(calls); strings.Contains(string(b), "You are nahid") {
-		t.Errorf("nahid started while a process works in the tree:\n%s", b)
+	if _, err := os.Stat(filepath.Join(req, "fix-run.md")); err == nil {
+		t.Errorf("nahid started while a process works in the tree")
 	}
 	busy.Process.Kill()
 	busy.Wait()
@@ -200,4 +207,43 @@ func TestDispatchStartsNahidOnAFixRequestOnlyWhenTheTreeIsIdle(t *testing.T) {
 	if n := strings.Count(got, "You are nahid"); n != 1 || !strings.Contains(got, "git stash push") {
 		t.Errorf("nahid came %d times, or was not told to stash:\n%s", n, got)
 	}
+}
+
+// A tree whose tracked changes are minutes old is in use even with no process inside it: an
+// editor or a session can work on it from anywhere. Stashing that would break the work.
+func TestAFreshEditKeepsNahidAway(t *testing.T) {
+	base, worktree, calls := dispatchBox(t)
+	gitBox(t, worktree)
+	mustRun(t, worktree, "git", "switch", "--quiet", "-c", "topic")
+	os.WriteFile(filepath.Join(worktree, "a.txt"), []byte("mid-edit\n"), 0o644) // modified just now
+	req := filepath.Join(base, "o", "r", "fixes", "20261202-100000-bbbbbb")
+	os.MkdirAll(req, 0o755)
+	os.WriteFile(filepath.Join(req, "request.md"), []byte("---\nbranch: topic\nworktree: "+worktree+"\nproblem: dirty\n---\n\nx\n"), 0o644)
+	Dispatch(base, os.Stdout)
+	if _, err := os.Stat(filepath.Join(req, "fix-run.md")); err == nil {
+		t.Errorf("nahid started on a tree edited a moment ago")
+	}
+	_ = calls
+}
+
+// Any agent can write a fix request, so a tree gets two nahid runs a day at most, counted from the
+// runs: forged requests cannot buy a stream of Fable runs.
+func TestFixRequestsAreCappedPerTree(t *testing.T) {
+	base, worktree, calls := dispatchBox(t)
+	gitBox(t, worktree)
+	mustRun(t, worktree, "git", "switch", "--quiet", "-c", "topic")
+	for _, id := range []string{"20261202-090000-111111", "20261202-091000-222222"} {
+		d := filepath.Join(base, "o", "r", "runs", id)
+		os.MkdirAll(d, 0o755)
+		os.WriteFile(filepath.Join(d, "run.md"), []byte("---\nkind: fix\ncheckout: "+worktree+"\nstarted_at: \""+time.Now().UTC().Format(time.RFC3339)+"\"\n---\n"), 0o644)
+		os.WriteFile(filepath.Join(d, "end.md"), []byte("---\noutcome: finished\n---\n"), 0o644)
+	}
+	req := filepath.Join(base, "o", "r", "fixes", "20261202-100000-cccccc")
+	os.MkdirAll(req, 0o755)
+	os.WriteFile(filepath.Join(req, "request.md"), []byte("---\nbranch: topic\nworktree: "+worktree+"\nproblem: dirty\n---\n\nx\n"), 0o644)
+	Dispatch(base, os.Stdout)
+	if got, _ := os.ReadFile(filepath.Join(req, "fix-run.md")); !strings.Contains(string(got), "run: none") {
+		t.Errorf("nahid came a third time to one tree in a day: %q", got)
+	}
+	_ = calls
 }
