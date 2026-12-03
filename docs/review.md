@@ -36,6 +36,12 @@ to type the same prompt is the step that gets skipped, so this is the default ra
 flag. Nothing pending means no agent. `--no-agent` skips it, `--agent '<cmd>'` replaces the
 command for one run.
 
+- **`pull` reads merge conflicts with the threads.** The query it already makes asks for the PR's
+  `mergeable` and base too. A PR GitHub calls `CONFLICTING` is work: `pull` says "conflicts with
+  <base>", starts the agent even with no thread or review pending, and its prompt asks it to merge
+  `origin/<base>`, resolve each conflict on its merits, test and commit, never rebasing. The next
+  `up`, or watch once the agent finishes, signs and pushes the merge with the replies. This
+  covers every pulled PR; watch's own conflict merges (ADR 0005) cover only approved tickets.
 - **No Mac command waits for an agent.** `pull` used to stream the agent's log and read the
   threads back when it ended, which held the operator's terminal, and a Rex shortcut with it,
   for as long as the agent worked. Now every command that starts agents (`new`, `pull`,

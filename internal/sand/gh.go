@@ -28,6 +28,11 @@ type Target struct {
 	HeadSHA string
 	Author  string
 
+	// Conflicts is GitHub saying the PR cannot merge into Base as it stands, read by pull with the
+	// threads so its agent can merge the base in.
+	Conflicts bool
+	Base      string
+
 	// Ticket is the Jira key of the assignment a branch with no PR yet belongs to. Its PR
 	// description is in the ticket's directory, and it opens as a draft.
 	Ticket string
@@ -198,7 +203,7 @@ const threadQuery = `
 query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
-      number title url headRefName
+      number title url headRefName mergeable baseRefName
       author { login }
       reviews(first: 100) {
         pageInfo { hasNextPage }
@@ -231,6 +236,8 @@ type queryResult struct {
 				Title       string `json:"title"`
 				URL         string `json:"url"`
 				HeadRefName string `json:"headRefName"`
+				Mergeable   string `json:"mergeable"`
+				BaseRefName string `json:"baseRefName"`
 				Author      struct {
 					Login string `json:"login"`
 				} `json:"author"`
@@ -328,6 +335,10 @@ func Fetch(t *Target, warn func(string)) ([]Thread, []Review, error) {
 
 		if page == 0 {
 			t.Title, t.URL, t.Branch, t.Author = pr.Title, pr.URL, pr.HeadRefName, pr.Author.Login
+			// A base name off its shape is not one a prompt names: the conflict waits for up.
+			if pr.Mergeable == "CONFLICTING" && validBranch(pr.BaseRefName) {
+				t.Conflicts, t.Base = true, pr.BaseRefName
+			}
 			for _, r := range pr.Reviews.Nodes {
 				if strings.TrimSpace(r.Body) == "" {
 					continue // an approval with no words is not context

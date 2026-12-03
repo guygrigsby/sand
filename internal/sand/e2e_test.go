@@ -1339,3 +1339,39 @@ func TestUpAsksNothingForAPRsBranch(t *testing.T) {
 		t.Errorf("up asked, or did not post:\n%s", printed)
 	}
 }
+
+// pull reads whether the PR conflicts with its base in the query it already makes, and a conflict
+// is work: the agent is started for it, told to merge the base, even with no thread and no review.
+func TestPullStartsAnAgentForAMergeConflict(t *testing.T) {
+	remoteBase, _ := harness(t)
+	conflicted := strings.Replace(noThreadFixture, `"headRefName":"topic",`, `"headRefName":"topic","mergeable":"CONFLICTING","baseRefName":"main",`, 1)
+	// No review summary either: a conflict alone.
+	i := strings.Index(conflicted, `"reviews":`)
+	j := strings.Index(conflicted, `"reviewThreads":`)
+	conflicted = conflicted[:i] + `"reviews":{"pageInfo":{"hasNextPage":false},"nodes":[]},` + conflicted[j:]
+	if err := os.WriteFile(os.Getenv("GH_FIXTURE"), []byte(conflicted), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	home := os.Getenv("HOME")
+	os.MkdirAll(filepath.Join(home, "projects", "r"), 0o755)
+	agentLog := filepath.Join(home, "agent.log")
+	agent := filepath.Join(home, "fake-agent")
+	os.WriteFile(agent, []byte(fakeAgent), 0o755)
+	t.Setenv("AGENT_LOG", agentLog)
+	t.Setenv("SAND_PR_DIR", filepath.Join(remoteBase, "o", "r", "pr-42"))
+	flagNoAgent, flagAgent = false, agent
+	out := captureStdout(t)
+	if err := runPull(pr42); err != nil {
+		t.Fatalf("pull: %v", err)
+	}
+	waitForRuns(t, remoteBase)
+	if printed := out(); !strings.Contains(printed, "conflicts with main") {
+		t.Errorf("pull did not say the PR conflicts:\n%s", printed)
+	}
+	_, prompt, _ := strings.Cut(strings.TrimSpace(read(t, agentLog)), "\n")
+	for _, want := range []string{"merge conflict with main", "git merge origin/main", "Do not rebase"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("prompt missing %q:\n%s", want, prompt)
+		}
+	}
+}

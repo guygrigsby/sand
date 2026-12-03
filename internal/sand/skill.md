@@ -330,7 +330,9 @@ directory. You run as a `systemd --user` unit, with your output in
 `~/.sand/<owner>/<repo>/runs/<id>/log`. The Mac starts you and returns at once, so nobody is
 watching: work every pending item, then finish by saying which you dealt with and which you
 left and why. That last message is read on the run board, not in a terminal, so anything the
-operator must decide goes to them as a help request `to: operator`, never only in prose. When
+operator must decide goes to them as a help request `to: operator`, never only in prose. If your
+prompt says the PR conflicts with its base, merge the base in as it says, before or alongside the
+threads, and commit the merge: never rebase. When
 your run finishes, the Mac posts every reply you drafted, under the operator's name, without
 their reading it first: write each reply as final, and leave one empty rather than unsure. Nothing changes about the loops below; a human who ran
 `pull --no-agent` and then asked you the same thing gets the same work.

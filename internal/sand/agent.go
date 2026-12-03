@@ -254,6 +254,9 @@ func agentPrompt(t Target, prDir string, threads, reviews int) string {
 	if reviews > 0 {
 		work = append(work, countOf(reviews, "new review summary", "new review summaries")+" in index.md")
 	}
+	if t.Conflicts {
+		work = append(work, "a merge conflict with "+t.Base)
+	}
 	prompt := fmt.Sprintf(
 		"Use the sand skill. %s for %s#%d (%q) are pulled to %s on this box; you are in the "+
 			"repo checkout they are about. Fix the code here, prove bugs with a failing test "+
@@ -267,6 +270,13 @@ func agentPrompt(t Target, prDir string, threads, reviews int) string {
 		prompt += " The review summaries are read-only: GitHub has no threaded reply for a review " +
 			"body, so there is no file to write a reply into and nothing of yours goes back for " +
 			"them. Say what you did about each one in your final report instead."
+	}
+	if t.Conflicts {
+		prompt += fmt.Sprintf(" GitHub says the PR conflicts with %s: run `git fetch origin %s` and `git merge origin/%s`, "+
+			"resolve every conflict so both sides' intent survives, never taking one side wholesale to clear the "+
+			"markers, run the tests until they pass and commit the merge. Do not rebase, and force nothing. If a "+
+			"conflict needs a decision only the operator can make, run `git merge --abort` and ask them with a help "+
+			"request `to: operator`.", t.Base, t.Base, t.Base)
 	}
 	return prompt + " Do not run sand or gh, and do not push: the Mac signs and posts. Finish by " +
 		"listing what you answered and what you left, with the reason."

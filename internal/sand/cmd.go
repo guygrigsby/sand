@@ -1599,6 +1599,9 @@ func pullTarget(cfg Config, target Target) (*agentJob, error) {
 	if len(reviews) > 0 {
 		summary += fmt.Sprintf("; %s in index.md (%d new)", countOf(len(reviews), "review summary", "review summaries"), unseen)
 	}
+	if target.Conflicts {
+		summary += "; conflicts with " + target.Base
+	}
 	fmt.Println(summary)
 	for _, t := range threads {
 		fmt.Printf("  %-14s %-28s @%-16s %s\n", t.Filename(), t.Location(), t.Meta.Author, t.Meta.Status)
@@ -1608,7 +1611,7 @@ func pullTarget(cfg Config, target Target) (*agentJob, error) {
 	// spend a turn saying so. An unseen review summary is pending work even with no thread
 	// under it, and is the only pending work on a review that landed entirely outside the diff.
 	pending := len(threads) - replied
-	start := !flagNoAgent && (pending > 0 || unseen > 0)
+	start := !flagNoAgent && (pending > 0 || unseen > 0 || target.Conflicts)
 	var run AgentRun
 	if start {
 		if run, err = agentRun(cfg, target, co, "review", agentPrompt(target, remotePath, pending, unseen)); err != nil {
