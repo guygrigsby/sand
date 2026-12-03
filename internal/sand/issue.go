@@ -2,9 +2,9 @@ package sand
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path"
 	"strings"
 
@@ -48,10 +48,13 @@ func runIssueCreate(brief string) error {
 		if err := clearIssueDraft(cfg, draftDir); err != nil {
 			return err
 		}
-		fmt.Printf("starting the agent in %s:%s to draft the issue\n\n", cfg.Host, run.Dir)
-		if err := RunAgent(run); err != nil {
+		// The agent drafts on its own; publishing what it wrote is a second, deliberate step.
+		err = startAgent(run)
+		if !errors.Is(err, errStarted) {
 			return err
 		}
+		fmt.Printf("drafting the issue: %v\nonce %s:%s/issue.md is written, `sand issue create` opens it\n", err, cfg.Host, draftDir)
+		return nil
 	}
 	var lock *remoteLock
 	if !flagDryRun {
@@ -88,7 +91,7 @@ func runIssueCreate(brief string) error {
 
 func clearIssueDraft(cfg Config, draftDir string) error {
 	remote := fmt.Sprintf("rm -f -- %s", remoteQuote(path.Join(draftDir, "issue.md")))
-	if out, err := exec.Command(sshBin(), cfg.Host, remote).CombinedOutput(); err != nil {
+	if out, err := remoteSh(cfg.Host, remote).CombinedOutput(); err != nil {
 		return fmt.Errorf("clearing the old issue draft on %s: %w: %s", cfg.Host, err, strings.TrimSpace(string(out)))
 	}
 	return nil

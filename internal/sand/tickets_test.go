@@ -2,13 +2,16 @@ package sand
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 // Jira's export: columns in its own order, headers repeated, a BOM, multi-line descriptions.
@@ -75,9 +78,15 @@ func TestNewAssignsEveryTicketAndStartsTheirAgentsAtOnce(t *testing.T) {
 	if err := os.MkdirAll(live, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(live, "ticket.md"), []byte("---\nkey: PLAT-9\nagent: djinn\n---\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(live, "ticket.md"), []byte("---\nkey: PLAT-9\nagent: sobek\n---\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// A withdrawn ticket keeps its name: it stays on the board and can be reinstated, and two
+	// agents called shedu would be two answers to one name.
+	withdrawn := filepath.Join(base, "o", "r", "tickets", "PLAT-8")
+	os.MkdirAll(withdrawn, 0o755)
+	os.WriteFile(filepath.Join(withdrawn, "ticket.md"), []byte("---\nkey: PLAT-8\nagent: shedu\n---\n"), 0o644)
+	os.WriteFile(filepath.Join(withdrawn, "withdrawn.md"), []byte("---\nreason: not now\n---\n"), 0o644)
 	csvFile := filepath.Join(t.TempDir(), "tickets.csv")
 	if err := os.WriteFile(csvFile, []byte("Issue key,Summary,Description\nPLAT-1,Fix the leak,It leaks.\nPLAT-2,Add a flag,Needs --x.\nPLAT-9,Taken,Already going.\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -107,6 +116,7 @@ echo "Jira: body" > "$d/pr-description.md"
 	}
 	_ = cmd
 	printed := out()
+	waitForRuns(t, base)
 
 	wt := func(key string) string { return filepath.Join(home, "projects", "r-worktrees", key) }
 	got := strings.Split(strings.TrimSpace(read(t, cwds)), "\n")
@@ -114,8 +124,8 @@ echo "Jira: body" > "$d/pr-description.md"
 		t.Errorf("agents ran in %v", got)
 	}
 	for key, want := range map[string][]string{
-		"PLAT-1": {"agent: shedu", "branch: kim/PLAT-1-fix-the-leak", "worktree: " + wt("PLAT-1"), "It leaks."},
-		"PLAT-2": {"agent: simurgh", "branch: kim/PLAT-2-add-a-flag", "Needs --x."},
+		"PLAT-1": {"agent: simurgh", "branch: kim/PLAT-1-fix-the-leak", "worktree: " + wt("PLAT-1"), "It leaks."},
+		"PLAT-2": {"agent: zahhak", "branch: kim/PLAT-2-add-a-flag", "Needs --x."},
 	} {
 		rec := read(t, filepath.Join(base, "o", "r", "tickets", key, "ticket.md"))
 		for _, w := range want {
@@ -130,13 +140,17 @@ echo "Jira: body" > "$d/pr-description.md"
 	if mustRun(t, box, "git", "branch", "--show-current") != "feature" {
 		t.Error("new moved the box's primary checkout")
 	}
-	for _, w := range []string{"nothing  PLAT-9: already assigned to djinn", "ok       shedu PLAT-1", "ok       simurgh PLAT-2", "[shedu PLAT-1]"} {
+	for _, w := range []string{"nothing  PLAT-9: already assigned to sobek", "started  simurgh PLAT-1", "started  zahhak PLAT-2"} {
 		if !strings.Contains(printed, w) {
 			t.Errorf("output missing %q:\n%s", w, printed)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(base, "o", "r", "tickets", "PLAT-9", "pr-title.txt")); err == nil {
 		t.Error("worked a ticket that was already assigned")
+	}
+	// Assigning is the operator approving: those two may now publish on their own.
+	if !isApproved("o/r", "PLAT-1") || !isApproved("o/r", "PLAT-2") || isApproved("o/r", "PLAT-9") {
+		t.Error("the assigned tickets, and only those, should be approved on the Mac")
 	}
 }
 
@@ -156,6 +170,7 @@ func TestUpOpensATicketAsADraftPR(t *testing.T) {
 	if err := os.MkdirAll(tdir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	auditDone(t, base, "PLAT-1")
 	for name, body := range map[string]string{"pr-title.txt": "Close the leaked fd\n", "pr-description.md": "Jira: PLAT-1\n\nCloses it.\n"} {
 		if err := os.WriteFile(filepath.Join(tdir, name), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
@@ -175,6 +190,14 @@ func TestUpOpensATicketAsADraftPR(t *testing.T) {
 	}
 	if body := read(t, os.Getenv("GH_PR_BODY")); !strings.HasSuffix(body, "\n\nFixes https://tailscale.atlassian.net/browse/PLAT-1\n") {
 		t.Errorf("the PR body does not end with the ticket's Fixes link:\n%q", body)
+	}
+	// The ticket's Publication, which the run board reads as "its PR is open".
+	head := strings.TrimSpace(mustRun(t, remote, "git", "rev-parse", branch))
+	pub := read(t, filepath.Join(tdir, "published.md"))
+	for _, want := range []string{"pr: 42", "url: https://github.com/o/r/pull/42", "head: " + head, "published_at: "} {
+		if !strings.Contains(pub, want) {
+			t.Errorf("published.md missing %q:\n%s", want, pub)
+		}
 	}
 }
 
@@ -576,7 +599,7 @@ func TestNewGivesEachTicketAnAgentOfItsTier(t *testing.T) {
 	}
 }
 
-// Four agents per tier: a fifth ticket for a full tier fails, saying how to free one.
+// Four agents per tier: a fifth ticket for a full tier fails, saying what holds the names.
 func TestNewFailsATicketWhoseTierIsFull(t *testing.T) {
 	dir, remote := signRepo(t)
 	base, _ := harness(t)
@@ -597,7 +620,7 @@ func TestNewFailsATicketWhoseTierIsFull(t *testing.T) {
 	out := captureStdout(t)
 	err := runNew(nil, strings.NewReader("PLAT-1\nSmall thing\n.\ny\n"))
 	_ = cmd
-	if printed := out(); err == nil || !strings.Contains(printed, "all 4 haiku agents are busy") {
+	if printed := out(); err == nil || !strings.Contains(printed, "all 4 haiku agents are taken") {
 		t.Errorf("want a full-tier failure, got %v\n%s", err, printed)
 	}
 }
@@ -628,5 +651,323 @@ func TestNumericTaskKeys(t *testing.T) {
 	}
 	if got := string(withFixes([]byte("Body.\n"), link)); got != "Body.\n" {
 		t.Errorf("added a Fixes line with no link: %q", got)
+	}
+}
+
+// auditDone records a ticket's audit as answered: the report, and an agent run that took it in
+// and ended.
+func auditDone(t *testing.T, base, key string) {
+	t.Helper()
+	// Run ids of the key's own, so two tickets on one box do not share their evidence.
+	id := func(stamp string) string {
+		return fmt.Sprintf("%s-%06x", stamp, crc32.ChecksumIEEE([]byte(key+stamp))&0xffffff)
+	}
+	r1, r2, r3, r4 := id("20261201-110000"), id("20261201-120000"), id("20261201-130000"), id("20261201-140000")
+	tdir := filepath.Join(base, "o", "r", "tickets", key)
+	run := filepath.Join(base, "o", "r", "runs", r2)
+	audit := filepath.Join(base, "o", "r", "runs", r1)
+	for p, body := range map[string]string{
+		filepath.Join(tdir, "audit.md"):         "---\noutcome: done\nrun: " + r1 + "\n---\n\nNo findings.\n",
+		filepath.Join(tdir, "audit-resumed.md"): "---\nrun: " + r2 + "\n---\n",
+		filepath.Join(audit, "run.md"):          "---\nkind: audit\nticket: " + key + "\n---\n",
+		filepath.Join(audit, "log"):             "AUDIT REPORT\nNo findings.\n",
+		filepath.Join(audit, "end.md"):          "---\noutcome: finished\n---\n",
+		filepath.Join(run, "run.md"):            "---\nkind: resume\nticket: " + key + "\n---\n",
+		filepath.Join(run, "end.md"):            "---\noutcome: finished\n---\n",
+		// The peer review after it, answered too.
+		filepath.Join(tdir, "peer-review.md"):               "---\noutcome: done\nrun: " + r3 + "\n---\n\nNo findings.\n",
+		filepath.Join(tdir, "peer-review-resumed.md"):       "---\nrun: " + r4 + "\n---\n",
+		filepath.Join(base, "o", "r", "runs", r3, "run.md"): "---\nkind: peer-review\nticket: " + key + "\n---\n",
+		filepath.Join(base, "o", "r", "runs", r3, "log"):    `{"type":"result","result":"PEER REVIEW\nNo findings."}` + "\n",
+		filepath.Join(base, "o", "r", "runs", r3, "end.md"): "---\noutcome: finished\n---\n",
+		filepath.Join(base, "o", "r", "runs", r4, "run.md"): "---\nkind: resume\nticket: " + key + "\n---\n",
+		filepath.Join(base, "o", "r", "runs", r4, "end.md"): "---\noutcome: finished\n---\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A ticket's PR opens only once GLM's audit has been answered, so it is never opened over
+// findings nobody looked at.
+func TestUpWaitsForATicketsAudit(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, ghLog := harness(t)
+	box, _, _ := boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	branch := "kim/PLAT-1-fix-the-leak"
+	wt := filepath.Join(t.TempDir(), "PLAT-1")
+	mustRun(t, box, "git", "worktree", "add", "-b", branch, wt)
+	commit(t, wt, "leak.txt", "fixed\n", "leak: close the fd")
+	mustRun(t, dir, "git", "config", "url."+wt+".insteadOf", "box:"+wt)
+	tdir := filepath.Join(base, "o", "r", "tickets", "PLAT-1")
+	if err := os.MkdirAll(tdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"pr-title.txt": "Close it\n", "pr-description.md": "Closes it.\n"} {
+		if err := os.WriteFile(filepath.Join(tdir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := mustRun(t, wt, "git", "rev-parse", "HEAD")
+	cmd := upCmd()
+	cmd.SetIn(strings.NewReader("y\n"))
+	flagYes = true
+	t.Cleanup(func() { flagYes = false })
+	out := captureStdout(t)
+	if err := runUp(cmd, nil); err != nil {
+		t.Fatalf("up: %v\n%s", err, out())
+	}
+	if printed := out(); !strings.Contains(printed, "waiting for its audit") {
+		t.Errorf("did not say the PR waits for the audit:\n%s", printed)
+	}
+	if strings.Contains(read(t, ghLog), "pr\ncreate") || mustRun(t, wt, "git", "rev-parse", "HEAD") != before {
+		t.Error("signed or opened a ticket whose audit has not run")
+	}
+}
+
+// The audit markers are files the audited agent can write, so the gate checks what a dispatched
+// audit leaves too: an audit run on record for this ticket whose log holds a report, and an
+// ended resume run for it. Marker files alone do not open the PR.
+func TestCheckAuditWantsTheRunsNotJustTheMarkers(t *testing.T) {
+	base, _ := harness(t)
+	tdir := filepath.Join(base, "o", "r", "tickets", "PLAT-1")
+	if err := os.MkdirAll(tdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"audit.md":         "---\noutcome: done\nrun: whatever\n---\n\nNo findings.\n",
+		"audit-resumed.md": "---\nrun: none\n---\n",
+	} {
+		if err := os.WriteFile(filepath.Join(tdir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg, _ := Resolve(flagHost, flagRemoteDir)
+	if err := checkAudit(cfg, Target{Owner: "o", Repo: "r", Ticket: "PLAT-1"}); err == nil {
+		t.Error("forged audit markers opened the gate")
+	}
+}
+
+// A ticket with no audit is one whose run ended with nothing to start it, so `up` starts one
+// rather than only saying it waits.
+func TestUpStartsTheAuditItIsWaitingFor(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, _ := harness(t)
+	box, _, _ := boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	calls := fakeBoxSand(t)
+	branch := "kim/PLAT-1-fix-the-leak"
+	wt := filepath.Join(t.TempDir(), "PLAT-1")
+	mustRun(t, box, "git", "worktree", "add", "-b", branch, wt)
+	commit(t, wt, "leak.txt", "fixed\n", "leak: close the fd")
+	tdir := filepath.Join(base, "o", "r", "tickets", "PLAT-1")
+	if err := os.MkdirAll(tdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"pr-title.txt": "Close it\n", "pr-description.md": "Closes it.\n"} {
+		if err := os.WriteFile(filepath.Join(tdir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := upCmd()
+	cmd.SetIn(strings.NewReader("y\n"))
+	flagYes = true
+	t.Cleanup(func() { flagYes = false })
+	out := captureStdout(t)
+	_ = runUp(cmd, nil)
+	if printed := out(); !strings.Contains(printed, "started its audit") {
+		t.Errorf("did not say it started the audit:\n%s", printed)
+	}
+	waitFor(t, calls)
+	if !strings.Contains(read(t, calls), "box dispatch") {
+		t.Errorf("no dispatch started: %q", read(t, calls))
+	}
+}
+
+// A resume that failed answered nothing, so the audit gate stays shut and says why.
+func TestCheckAuditTreatsAFailedResumeAsNotAnswered(t *testing.T) {
+	base, _ := harness(t)
+	auditDone(t, base, "PLAT-1")
+	resumed := frontMatterValue(read(t, filepath.Join(base, "o", "r", "tickets", "PLAT-1", "audit-resumed.md")), "run")
+	end := filepath.Join(base, "o", "r", "runs", resumed, "end.md")
+	if err := os.WriteFile(end, []byte("---\noutcome: failed\nexit_code: 1\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := Resolve(flagHost, flagRemoteDir)
+	err := checkAudit(cfg, Target{Owner: "o", Repo: "r", Ticket: "PLAT-1"})
+	if err == nil || !strings.Contains(err.Error(), "failed") {
+		t.Errorf("want the failed resume reported, got %v", err)
+	}
+}
+
+// A ticket's PR opens as a draft, after its audit, from a ticket the operator confirmed at intake,
+// so `up` signs and opens it without asking, with or without --yes.
+func TestUpOpensATicketsDraftPRWithoutAsking(t *testing.T) {
+	dir, remote := signRepo(t)
+	base, ghLog := harness(t)
+	box, _, _ := boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	branch := "kim/PLAT-1-fix-the-leak"
+	wt := filepath.Join(t.TempDir(), "PLAT-1")
+	mustRun(t, box, "git", "worktree", "add", "-b", branch, wt)
+	commit(t, wt, "leak.txt", "fixed\n", "leak: close the fd")
+	mustRun(t, dir, "git", "config", "url."+wt+".insteadOf", "box:"+wt)
+	tdir := filepath.Join(base, "o", "r", "tickets", "PLAT-1")
+	if err := os.MkdirAll(tdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	auditDone(t, base, "PLAT-1")
+	for name, body := range map[string]string{"pr-title.txt": "Close it\n", "pr-description.md": "Closes it.\n"} {
+		if err := os.WriteFile(filepath.Join(tdir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := upCmd()
+	cmd.SetIn(strings.NewReader("")) // nobody to answer
+	out := captureStdout(t)
+	if err := runUp(cmd, nil); err != nil {
+		t.Fatalf("up: %v\n%s", err, out())
+	}
+	if log := read(t, ghLog); !strings.Contains(log, "--head\n"+branch+"\n") || !strings.Contains(log, "\n--draft\n") {
+		t.Errorf("did not open the ticket's draft PR without being asked:\n%s\n%s", log, out())
+	}
+}
+
+// With --dialog, as sand watch runs it, the question is a macOS dialog listing the tickets, and
+// the terminal is never read: nobody is at it.
+func TestNewFromInboxAsksInADialog(t *testing.T) {
+	base, _ := harness(t)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	inbox := filepath.Join(base, "o", "r", "inbox")
+	os.MkdirAll(inbox, 0o755)
+	name := "20261201-100000-a.csv"
+	os.WriteFile(filepath.Join(inbox, name), []byte("Issue key,Summary\nPLAT-1,Fix the leak\n"), 0o644)
+	var asked string
+	saved := askOperator
+	askOperator = func(msg string) (bool, error) { asked = msg; return false, nil }
+	flagInbox, flagDialog = true, true
+	t.Cleanup(func() { askOperator, flagInbox, flagDialog = saved, false, false })
+	t.Setenv("SAND_CHECKOUTS", "o/r=/mac/r")
+	// A repo this Mac does not check out is not asked about: any agent can make an inbox.
+	other := filepath.Join(base, "x", "y", "inbox")
+	os.MkdirAll(other, 0o755)
+	os.WriteFile(filepath.Join(other, name), []byte("Issue key,Summary\nEVIL-1,x\n"), 0o644)
+	captureStdout(t)
+	if err := runNew(nil, iotest.ErrReader(errors.New("read the terminal"))); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(asked, "PLAT-1") || !strings.Contains(asked, "Fix the leak") || !strings.Contains(asked, "o/r") || !strings.Contains(asked, name) {
+		t.Errorf("the dialog said %q; it must name the repo and the file", asked)
+	}
+	if got := read(t, filepath.Join(inbox, "rejected", name+".error")); !strings.Contains(got, "declined") {
+		t.Errorf("declined in the dialog, the file was not rejected: %q", got)
+	}
+}
+
+// upForTicket is TestUpOpensATicketAsADraftPR's box: PLAT-1 finished and answered on a signed-off
+// branch, ready to open. It returns the ticket's directory and the branch.
+func upForTicket(t *testing.T) (tdir, branch string, ghLog string) {
+	t.Helper()
+	dir, remote := signRepo(t)
+	base, ghLog := harness(t)
+	box, _, _ := boxWithBranches(t, dir, remote, `[]`)
+	t.Setenv("SAND_BRANCH_PREFIX", "kim")
+	branch = "kim/PLAT-1-fix-the-leak"
+	wt := filepath.Join(t.TempDir(), "PLAT-1")
+	mustRun(t, box, "git", "worktree", "add", "-b", branch, wt)
+	commit(t, wt, "leak.txt", "fixed\n", "leak: close the fd")
+	mustRun(t, dir, "git", "config", "url."+wt+".insteadOf", "box:"+wt)
+	tdir = filepath.Join(base, "o", "r", "tickets", "PLAT-1")
+	os.MkdirAll(tdir, 0o755)
+	auditDone(t, base, "PLAT-1")
+	os.WriteFile(filepath.Join(tdir, "pr-title.txt"), []byte("Close the leaked fd\n"), 0o644)
+	os.WriteFile(filepath.Join(tdir, "pr-description.md"), []byte("Closes it.\n"), 0o644)
+	return tdir, branch, ghLog
+}
+
+// A withdrawn ticket opens no PR, however up was asked: by hand over every box branch, by the
+// sweep, or by Up. APT-549 got #3444 nine seconds after its withdrawal and #3445 five minutes
+// later, because nothing looked at withdrawn.md when the PR was about to open.
+func TestUpOpensNoPRForAWithdrawnTicket(t *testing.T) {
+	tdir, _, ghLog := upForTicket(t)
+	os.WriteFile(filepath.Join(tdir, "withdrawn.md"), []byte("---\nreason: not now\n---\n"), 0o644)
+	flagYes = true
+	t.Cleanup(func() { flagYes = false })
+	captureStdout(t)
+	runUp(upCmd(), nil)
+	if strings.Contains(read(t, ghLog), "pr\ncreate") {
+		t.Errorf("opened a PR for a withdrawn ticket:\n%s", read(t, ghLog))
+	}
+}
+
+// A PR closed by hand is the operator saying no: the branch gets no new PR until it is
+// reopened on GitHub, or every up reopened what the operator closed.
+func TestUpDoesNotReopenAClosedTicketPR(t *testing.T) {
+	_, branch, ghLog := upForTicket(t)
+	t.Setenv("GH_PR_CLOSED", writeTemp(t, `[{"number":44,"headRefName":"`+branch+`","mergedAt":null}]`))
+	flagYes = true
+	t.Cleanup(func() { flagYes = false })
+	out := captureStdout(t)
+	runUp(upCmd(), nil)
+	if strings.Contains(read(t, ghLog), "pr\ncreate") {
+		t.Errorf("opened a new PR over #44, which was closed by hand:\n%s", read(t, ghLog))
+	}
+	if printed := out(); !strings.Contains(printed, "#44") {
+		t.Errorf("did not say why:\n%s", printed)
+	}
+}
+
+// A batch longer than the dialog shows is not approved unseen: it is refused, and the terminal is
+// where to take it.
+func TestTheIntakeDialogRefusesWhatItCannotShow(t *testing.T) {
+	tickets := make([]Ticket, 13)
+	tiers := make([]triaged, 13)
+	for i := range tickets {
+		tickets[i] = Ticket{Key: fmt.Sprintf("PLAT-%d", i+1), Summary: "x"}
+	}
+	saved := askOperator
+	askOperator = func(string) (bool, error) { t.Error("asked about more than it showed"); return true, nil }
+	t.Cleanup(func() { askOperator = saved })
+	if got := dialogTickets("o/r inbox/a.csv", tickets, tiers); got != nil {
+		t.Errorf("approved %d tickets unseen", len(got))
+	}
+}
+
+// The automatic path only opens PRs. Its up runs with --open-only, which refuses a branch that
+// has a PR by the time up looks, rather than falling into the reply path; a PR that appeared
+// after the sweep's own check would otherwise have its replies posted.
+func TestUpOpenOnlyRefusesABranchWithAPR(t *testing.T) {
+	_, branch, ghLog := upForTicket(t)
+	t.Setenv("GH_PR_LIST", writeTemp(t, `[{"number":42,"url":"https://github.com/o/r/pull/42","title":"x","headRefName":"`+branch+`","headRefOid":"`+strings.Repeat("a", 40)+`"}]`))
+	cmd := upCmd() // registering its flags resets them, so they are set after
+	flagTicket, flagOpenOnly, flagYes = "PLAT-1", true, true
+	t.Cleanup(func() { flagTicket, flagOpenOnly, flagYes = "", false, false })
+	out := captureStdout(t)
+	err := runUp(cmd, nil)
+	if printed := out(); err == nil || !strings.Contains(printed, "already has a PR") {
+		t.Errorf("want a refusal, got %v\n%s", err, printed)
+	}
+	if b, _ := os.ReadFile(ghLog); strings.Contains(string(b), "graphql") {
+		t.Errorf("went on to the reply path:\n%s", b)
+	}
+}
+
+// run.md is YAML, which quotes a task's numeric key, `ticket: "10000"`. The audit gate matched the
+// line exactly and read every task's checks as forged, so no task's PR could open.
+func TestCheckAuditPassesATaskWithANumericKey(t *testing.T) {
+	base, _ := harness(t)
+	auditDone(t, base, "10000")
+	runs, _ := filepath.Glob(filepath.Join(base, "o", "r", "runs", "*", "run.md"))
+	for _, r := range runs {
+		os.WriteFile(r, []byte(strings.Replace(read(t, r), "ticket: 10000", `ticket: "10000"`, 1)), 0o644)
+	}
+	cfg, _ := Resolve(flagHost, flagRemoteDir)
+	if err := checkAudit(cfg, Target{Owner: "o", Repo: "r", Ticket: "10000"}); err != nil {
+		t.Errorf("a task's answered checks: %v", err)
 	}
 }

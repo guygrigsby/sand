@@ -16,4 +16,6 @@ jobs:
         with:
           # go.mod says which Go, so nothing here has to.
           go-version-file: go.mod
+      # The box's login shell is zsh, and the tests' fake ssh runs lines in it when it is here.
+      - run: sudo apt-get install -y zsh
       - run: make check

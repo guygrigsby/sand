@@ -7,7 +7,6 @@ import (
 	"bufio"
 	"fmt"
 	"io"
-	"os/exec"
 	"regexp"
 	"strings"
 	"sync"
@@ -43,7 +42,7 @@ type rosterAgent struct {
 // a unit name, a prompt and a path.
 var roster = []rosterAgent{
 	{"marid", tierOpus}, {"ifrit", tierOpus}, {"daeva", tierOpus}, {"peri", tierOpus},
-	{"djinn", tierSonnet}, {"shedu", tierSonnet}, {"simurgh", tierSonnet}, {"zahhak", tierSonnet},
+	{"sobek", tierSonnet}, {"shedu", tierSonnet}, {"simurgh", tierSonnet}, {"zahhak", tierSonnet},
 	{"rukh", tierHaiku}, {"karkadann", tierHaiku}, {"ghoul", tierHaiku}, {"nasnas", tierHaiku},
 }
 
@@ -54,7 +53,7 @@ func freeAgent(tier Tier, taken map[string]bool) (rosterAgent, error) {
 			return a, nil
 		}
 	}
-	return rosterAgent{}, fmt.Errorf("all 4 %s agents are busy; withdraw one, or answer <key>=<another tier> at the confirmation", tier)
+	return rosterAgent{}, fmt.Errorf("all 4 %s agents are taken by tickets on the box, withdrawn ones included until their directories are cleared; answer <key>=<another tier> at the confirmation", tier)
 }
 
 // triaged is triage's answer for one ticket.
@@ -109,7 +108,7 @@ func triage(cfg Config, tickets []Ticket) []triaged {
 				quoted[j] = shellQuote(a)
 			}
 			remote := `PATH="$HOME/.local/bin:$HOME/bin:$PATH"; ` + strings.Join(quoted, " ")
-			got, err := exec.Command(sshBin(), cfg.Host, remote).Output()
+			got, err := remoteSh(cfg.Host, remote).Output()
 			if err != nil {
 				out[i] = triaged{tierSonnet, fmt.Sprintf("triage failed (%v); sonnet by default", err)}
 				return
@@ -145,7 +144,7 @@ func parseAssignAnswer(line string, keys []string) (yes bool, overrides map[stri
 // confirmTickets triages the tickets, shows each with its tier, and asks. It returns the tier per
 // key, the operator's overrides applied, or nil when the answer is no. An answer it cannot read
 // is asked again.
-func confirmTickets(cfg Config, tickets []Ticket, answers *bufio.Reader, out io.Writer) map[string]triaged {
+func confirmTickets(cfg Config, source string, tickets []Ticket, answers *bufio.Reader, out io.Writer) map[string]triaged {
 	tiers := triage(cfg, tickets)
 	keys := make([]string, len(tickets))
 	for i, t := range tickets {
@@ -154,6 +153,9 @@ func confirmTickets(cfg Config, tickets []Ticket, answers *bufio.Reader, out io.
 	}
 	if flagDryRun {
 		return nil
+	}
+	if flagDialog {
+		return dialogTickets(source, tickets, tiers)
 	}
 	for {
 		fmt.Fprint(out, "Assign them and start their agents? [y/N, or y <key>=<tier> to change one] ")
@@ -175,4 +177,32 @@ func confirmTickets(cfg Config, tickets []Ticket, answers *bufio.Reader, out io.
 		}
 		return got
 	}
+}
+
+// dialogTickets asks about a batch in one macOS dialog, naming where it came from: the tickets,
+// each with its tier, and that each runs to its draft PR with no further question. The text is
+// the CSV's, made plain. A batch longer than the dialog can show is refused, not approved unseen.
+func dialogTickets(source string, tickets []Ticket, tiers []triaged) map[string]triaged {
+	const shown = 12
+	if len(tickets) > shown {
+		warn(fmt.Sprintf("%s holds %d tickets, more than the dialog shows; run `sand new --inbox` in a terminal", source, len(tickets)))
+		return nil
+	}
+	var msg strings.Builder
+	fmt.Fprintf(&msg, "Assign %d ticket(s) from %s? Each runs to its draft PR with no further question.\n", len(tickets), source)
+	for i, t := range tickets {
+		fmt.Fprintf(&msg, "\n%s  %s → %s", t.Key, plainLine(t.Summary), tiers[i].tier)
+	}
+	ok, err := askOperator(msg.String())
+	if err != nil {
+		warn(err.Error())
+	}
+	if !ok {
+		return nil
+	}
+	got := map[string]triaged{}
+	for i, t := range tickets {
+		got[t.Key] = tiers[i]
+	}
+	return got
 }

@@ -1374,3 +1374,34 @@ func TestEnsurePushedCannotRewindRemote(t *testing.T) {
 		t.Fatal("fallback overwrote remote work")
 	}
 }
+
+// A merge the Mac signs with no one watching is held to its shape: the tip is one merge commit
+// whose first parent is the PR head the Mac saw and whose second holds the remote's base. A
+// commit stacked on it, or a merge of some other head, is refused before anything is rewritten.
+func TestSignMergeOfAcceptsOnlyOneMergeOnThePRHead(t *testing.T) {
+	dir, _ := signRepo(t)
+	mustRun(t, dir, "git", "switch", "--quiet", "main")
+	commit(t, dir, "moved.txt", "main moved\n", "main: moved on")
+	mustRun(t, dir, "git", "push", "--quiet", "origin", "main")
+	mustRun(t, dir, "git", "switch", "--quiet", "feature")
+	prHead := mustRun(t, dir, "git", "rev-parse", "HEAD")
+	mustRun(t, dir, "git", "merge", "--quiet", "--no-ff", "-m", "merge main", "origin/main")
+
+	try := func(mergeOf string) error {
+		var out strings.Builder
+		o := signOpts(&out, "")
+		o.Branch, o.MergeOf, o.DryRun = "feature", mergeOf, true
+		_, err := Sign(o)
+		return err
+	}
+	if err := try(prHead); err != nil {
+		t.Errorf("refused one merge of main on the PR head: %v", err)
+	}
+	if err := try(strings.Repeat("a", 40)); err == nil || !strings.Contains(err.Error(), "merge of") {
+		t.Errorf("signed a merge on another head: %v", err)
+	}
+	commit(t, dir, "extra.txt", "more\n", "feature: stacked after the merge")
+	if err := try(prHead); err == nil || !strings.Contains(err.Error(), "merge of") {
+		t.Errorf("signed a commit stacked on the merge: %v", err)
+	}
+}

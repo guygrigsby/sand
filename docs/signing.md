@@ -173,6 +173,15 @@ in its local worktree or a temporary checkout, so the Mac checkout keeps its bra
   outlived the tool that needed it, because naming the branch and the three places it is not
   beats a failed fetch of a typo. The name has to resolve locally, on `<remote>`, or on the box,
   and an unreachable box does not count as evidence against it.
+- **`main` is signed only for a repo in `push_main`, and only past the remote.** For a personal
+  repo that takes no PRs (this one), the box commits on `main` and `sand up` publishes it. The
+  commits signed are those not yet on `origin/main`, which nobody has, so rewriting them moves no
+  published hash. The push is a plain one, so git refuses anything but a fast forward. If GitHub's
+  `main` has moved, the run stops and says to merge on the box; the lease-guarded force push that
+  feature branches get is never used on `main`, and declining the push prints a plain one to run by
+  hand. After the push, `up` asks GitHub whether `main`'s head is verified, as the PR path does,
+  since a key missing from the GitHub account signs fine here. The branch is the `--base` one, `main`
+  by default. Every other repo's base is still refused, as are the other protected branches.
 - **Refusals come before the rewrite:** protected branch (`main`, `master`, `develop`, `trunk`,
   `release/*`), a rebase/merge/cherry-pick in progress, a dirty tree, a branch the box cannot
   hand over, a missing base ref, no common history.
@@ -193,7 +202,13 @@ in its local worktree or a temporary checkout, so the Mac checkout keeps its bra
 - **The prompt shows the diffstat, not just the subjects.** The operator is being asked to
   attest to work another machine did, and hashes plus subject lines are a summary written by the
   thing being vouched for. `git diff --stat <base>..HEAD` is the cheapest answer to "what am I
-  putting my name on", and it prints in the dry run too.
+  putting my name on", and it prints in the dry run too. Only when there is a prompt: under
+  `--yes` nobody is reading it, and it was most of what `up` printed.
+- **git's own output is shown only when git fails.** Fetches, switches, pushes and the rewrite
+  used to stream everything git said, which buried what sand was doing. `gitCmd.run` keeps it
+  and puts its last lines in the error. Under `--yes`, or a ticket's unattended run, `up` keeps
+  signing's narration too and prints it only if signing fails, and prints a branch's header only
+  when that branch does something; the summary at the end names every branch.
 - **Both prompts read one stdin through one reader.** A `bufio.Reader` per question swallows the
   next answer, which silently turned a "yes, push" into "not pushed" (`sign_test.go` covers it).
 - **Signing changes hashes.** A hash already quoted in a posted reply stops existing upstream, so

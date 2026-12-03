@@ -6,13 +6,12 @@ package sand
 
 import (
 	"bufio"
-	"bytes"
 	"cmp"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,10 +23,14 @@ import (
 type boxBranch struct {
 	target Target // Branch always; Number, Title, URL and HeadSHA only when hasPR
 	hasPR  bool
+	main   bool  // the base itself, in a repo listed in push_main: signed and pushed straight
 	err    error // why this branch cannot be acted on at all, listed as its failure
 }
 
 func (b boxBranch) label() string {
+	if b.main {
+		return b.target.Branch + " (straight to GitHub)"
+	}
 	if b.hasPR {
 		return fmt.Sprintf("#%d %s", b.target.Number, b.target.Branch)
 	}
@@ -41,6 +44,16 @@ func (b boxBranch) prArgs() []string { return []string{strconv.Itoa(b.target.Num
 // the Mac, so `--tags` or a refspec reported as a branch would be read as an option or a mapping.
 func validBranch(name string) bool {
 	return exec.Command("git", "check-ref-format", "--branch", name).Run() == nil
+}
+
+// pushesMain reports whether the operator listed repo in push_main.
+func pushesMain(cfg Config, repo Target) bool {
+	for r := range strings.SplitSeq(cfg.PushMain, ",") {
+		if strings.EqualFold(strings.TrimSpace(r), repo.Slug()) {
+			return true
+		}
+	}
+	return false
 }
 
 func isProtected(branch string) bool {
@@ -83,7 +96,8 @@ func boxBranches(cfg Config) ([]boxBranch, error) {
 	var out []boxBranch
 	var idle []string
 	for _, wt := range checkouts {
-		if wt.branch == "" || isProtected(wt.branch) {
+		onMain := wt.branch != "" && wt.branch == cmp.Or(flagBase, "main") && pushesMain(cfg, repo)
+		if wt.branch == "" || isProtected(wt.branch) && !onMain {
 			idle = append(idle, fmt.Sprintf("  %s: %s", wt.dir, cmp.Or(wt.branch, "detached HEAD")))
 			continue
 		}
@@ -91,7 +105,7 @@ func boxBranches(cfg Config) ([]boxBranch, error) {
 			warn(fmt.Sprintf("%s:%s has %q out, which is not a valid branch name; skipped", cfg.Host, wt.dir, wt.branch))
 			continue
 		}
-		b := boxBranch{target: repo}
+		b := boxBranch{target: repo, main: onMain}
 		b.target.Branch = wt.branch
 		var numbers []string
 		for _, pr := range prs {
@@ -136,8 +150,8 @@ func (o *outcomes) add(label string, err error) {
 	switch {
 	case err == nil:
 		o.lines = append(o.lines, "  ok       "+label)
-	case errors.Is(err, errStillRunning):
-		o.lines = append(o.lines, "  running  "+label+": "+strings.TrimPrefix(err.Error(), errStillRunning.Error()+": "))
+	case errors.Is(err, errStarted):
+		o.lines = append(o.lines, "  started  "+label+" "+strings.TrimPrefix(err.Error(), errStarted.Error()+" "))
 	case errors.Is(err, errNothingToDo):
 		o.lines = append(o.lines, "  nothing  "+label+": "+strings.TrimPrefix(err.Error(), errNothingToDo.Error()+": "))
 	default:
@@ -190,9 +204,27 @@ func eachBoxBranch(cmd *cobra.Command, fn func(boxBranch) error) error {
 	if cmd != nil {
 		cmd.SetIn(bufio.NewReader(cmd.InOrStdin()))
 	}
+	if flagTicket != "" {
+		branches = slices.DeleteFunc(branches, func(b boxBranch) bool {
+			key, ok := ticketFromBranch(cfg.BranchPrefix, b.target.Branch)
+			return !ok || key != flagTicket
+		})
+		switch len(branches) {
+		case 0:
+			return fmt.Errorf("no branch on %s is ticket %s's", cfg.Host, flagTicket)
+		case 1:
+		default:
+			// One approval names one ticket and covers one branch, never every branch that reads as it.
+			return fmt.Errorf("%d branches on %s read as ticket %s (%s and %s); publish one by its PR", len(branches),
+				cfg.Host, flagTicket, branches[0].target.Branch, branches[1].target.Branch)
+		}
+	}
 	var o outcomes
 	for _, b := range branches {
-		fmt.Printf("\n== %s\n", b.label())
+		pendingHeader = "\n== " + b.label() + "\n"
+		if !lazyHeaders {
+			printHeader()
+		}
 		if b.err != nil {
 			o.add(b.label(), b.err)
 			continue
@@ -215,9 +247,8 @@ func eachBoxPR(fn func(args []string) error) error {
 
 // agentJob is an agent a command has readied and not started, and what reads its work back.
 type agentJob struct {
-	label  string
-	run    AgentRun
-	report func() error
+	label string
+	run   AgentRun
 }
 
 // prepare readies one target's files on the box and returns the agent to start for it, nil when
@@ -239,8 +270,12 @@ func runAgentCommand(args []string, prep prepare) error {
 		if err := ensureRemoteSkill(cfg, os.Stdout); err != nil {
 			return err
 		}
-		fmt.Printf("\nstarting the agent in %s:%s\n\n", cfg.Host, job.run.Dir)
-		return errors.Join(RunAgent(job.run), job.report())
+		err = startAgent(job.run)
+		if !errors.Is(err, errStarted) {
+			return err
+		}
+		fmt.Println(err)
+		return nil
 	}
 	cfg, err := Resolve(flagHost, flagRemoteDir)
 	if err != nil {
@@ -294,62 +329,31 @@ func startAgents(cfg Config, o *outcomes, jobs []*agentJob) error {
 	return o.err()
 }
 
-// runAgents starts every job at once, waits for all of them, then has each report back in
-// turn so the reports do not interleave.
+// runAgents starts every job at once and returns without waiting for any: each one's outcome is
+// errStarted, or why it could not start.
 func runAgents(cfg Config, jobs []*agentJob) []error {
 	errs := make([]error, len(jobs))
-	var mu sync.Mutex
 	var wg sync.WaitGroup
-	fmt.Println()
 	for i, job := range jobs {
-		fmt.Printf("starting the agent for %s in %s:%s\n", job.label, cfg.Host, job.run.Dir)
-		w := &prefixWriter{mu: &mu, w: os.Stdout, prefix: "[" + job.label + "] "}
-		job.run.Out = w
-		wg.Go(func() {
-			errs[i] = RunAgent(job.run)
-			w.flush()
-		})
+		job.run.Out = os.Stdout
+		wg.Go(func() { errs[i] = startAgent(job.run) })
 	}
-	fmt.Printf("%d agent(s) running; Ctrl-C stops watching, and they keep going on the box\n\n", len(jobs))
 	wg.Wait()
-	for i, job := range jobs {
-		fmt.Printf("\n== %s\n", job.label)
-		if !errors.Is(errs[i], errStillRunning) { // its work is not done, so there is nothing to read back
-			errs[i] = errors.Join(errs[i], job.report())
-		}
-	}
 	return errs
 }
 
-// prefixWriter writes whole lines, each with its prefix, under a lock several writers share, so
-// concurrent agents never break into each other's lines. RunAgent writes to it from two
-// goroutines (the stream and ssh's stderr), which the same lock covers.
-type prefixWriter struct {
-	mu     *sync.Mutex
-	w      io.Writer
-	prefix string
-	buf    []byte
-}
+// lazyHeaders holds each branch's header back until the branch does something, so `up` over a
+// box with many idle branches prints no empty ones; the summary at the end names them all.
+// pendingHeader is the header waiting.
+var (
+	lazyHeaders   bool
+	pendingHeader string
+)
 
-func (p *prefixWriter) Write(b []byte) (int, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.buf = append(p.buf, b...)
-	for {
-		i := bytes.IndexByte(p.buf, '\n')
-		if i < 0 {
-			return len(b), nil
-		}
-		fmt.Fprintf(p.w, "%s%s", p.prefix, p.buf[:i+1])
-		p.buf = p.buf[i+1:]
-	}
-}
-
-func (p *prefixWriter) flush() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if len(p.buf) > 0 {
-		fmt.Fprintf(p.w, "%s%s\n", p.prefix, p.buf)
-		p.buf = nil
+// printHeader prints the branch header waiting, if any, once.
+func printHeader() {
+	if pendingHeader != "" {
+		fmt.Print(pendingHeader)
+		pendingHeader = ""
 	}
 }

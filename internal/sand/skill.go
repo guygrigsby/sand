@@ -18,7 +18,6 @@ import (
 	_ "embed"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -159,7 +158,7 @@ func (r RemoteSkill) Changed() bool { return r.Updated || len(r.Linked) > 0 }
 // document and a remote command line is a shell's to re-parse.
 func InstallSkillRemote(host string) (RemoteSkill, error) {
 	got := RemoteSkill{Host: host}
-	cmd := exec.Command(sshBin(), host, remoteSkillScript())
+	cmd := remoteSh(host, remoteSkillScript())
 	cmd.Stdin = bytes.NewReader(skillDoc)
 	var out, errs bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errs

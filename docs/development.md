@@ -10,7 +10,10 @@ and the numbers in `docs/signing.md` come from them.
 
 There is no `gh` and no GitHub API token on the box, and its git credential is read only, so the
 tests fake both ends: a `gh` stub on `PATH` and `SAND_SSH` pointed at a shim that runs the "remote" command
-locally (`internal/sand/e2e_test.go`). That covers the GraphQL decode, the file format, tar in
+locally (`internal/sand/e2e_test.go`), in zsh when it is installed, because the box's login
+shell is zsh and ssh hands every line to it. The shim ran `sh` until `sand new --inbox` died on
+the real box: zsh fails a glob that matches nothing, sh passes it on. Every line now goes through
+`remoteSh`, which runs it in `sh` on the box, and CI installs zsh so the shim tests that. That covers the GraphQL decode, the file format, tar in
 both directions, the merge on re-pull, the reply POST and the sent marking. What it cannot cover
 is GitHub itself: claims about real API behaviour need a run on the Mac against a real PR.
 

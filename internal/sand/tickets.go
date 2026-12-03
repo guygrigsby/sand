@@ -14,7 +14,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -207,7 +206,9 @@ type assignmentRecord struct {
 // boxAssignment is what the box's tickets/ says about one key.
 type boxAssignment struct {
 	agent, branch, worktree string
-	withdrawn               bool
+	withdrawn, merged       bool
+	described               bool   // pr-description.md is there: the agent says it is done
+	published               string // publish.md's outcome, or empty when there is none
 }
 
 // boxAssignments is every ticket key on the box with an assignment, withdrawn or not.
@@ -218,9 +219,10 @@ func boxAssignments(cfg Config, repo Target) (map[string]boxAssignment, error) {
 		return `"$(sed -n '2,/^---$/s/^` + name + `: //p' "$k/ticket.md")"`
 	}
 	remote := "cd " + remoteQuote(dir) + " 2>/dev/null || exit 0; for d in */; do k=${d%/}; " +
-		`[ -e "$k/ticket.md" ] || continue; w=0; [ -e "$k/withdrawn.md" ] && w=1; ` +
-		`printf '%s\t%s\t%s\t%s\t%s\n' "$k" "$w" ` + field("agent") + " " + field("branch") + " " + field("worktree") + "; done"
-	out, err := exec.Command(sshBin(), cfg.Host, remote).Output()
+		`[ -e "$k/ticket.md" ] || continue; w=0; [ -e "$k/withdrawn.md" ] && w=1; m=0; [ -e "$k/merged.md" ] && m=1; d=0; [ -e "$k/pr-description.md" ] && d=1; ` +
+		`p=$(sed -n '2,/^---$/s/^outcome: //p' "$k/publish.md" 2>/dev/null); ` +
+		`printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$k" "$w" "$m" "$d" "$p" ` + field("agent") + " " + field("branch") + " " + field("worktree") + "; done"
+	out, err := remoteSh(cfg.Host, remote).Output()
 	if err != nil {
 		return nil, fmt.Errorf("listing the assignments on %s: %w", cfg.Host, err)
 	}
@@ -229,15 +231,16 @@ func boxAssignments(cfg Config, repo Target) (map[string]boxAssignment, error) {
 	for l := range strings.SplitSeq(strings.TrimRight(string(out), "\n"), "\n") {
 		f := strings.Split(l, "\t")
 		// A directory not named for a key is not an assignment, whatever is in it.
-		if len(f) == 5 && ticketKeyRe.MatchString(f[0]) {
-			all[f[0]] = boxAssignment{withdrawn: f[1] == "1", agent: f[2], branch: f[3], worktree: f[4]}
+		if len(f) == 8 && ticketKeyRe.MatchString(f[0]) {
+			all[f[0]] = boxAssignment{withdrawn: f[1] == "1", merged: f[2] == "1", described: f[3] == "1", published: f[4],
+				agent: f[5], branch: f[6], worktree: f[7]}
 		}
 	}
 	return all, nil
 }
 
-// liveAssignments is every ticket key on the box that is not withdrawn, with its agent. A key
-// or a name in here is taken.
+// liveAssignments is every ticket key on the box that is neither withdrawn nor merged, with its
+// agent. A key or a name in here is taken.
 func liveAssignments(cfg Config, repo Target) (map[string]string, error) {
 	all, err := boxAssignments(cfg, repo)
 	if err != nil {
@@ -245,7 +248,7 @@ func liveAssignments(cfg Config, repo Target) (map[string]string, error) {
 	}
 	live := map[string]string{}
 	for k, a := range all {
-		if !a.withdrawn {
+		if !a.withdrawn && !a.merged {
 			live[k] = a.agent
 		}
 	}
@@ -293,7 +296,7 @@ func runNew(args []string, in io.Reader) error {
 	}
 	// A CSV can come from the box's inbox, which any agent there can write, and every ticket
 	// becomes a prompt. So the operator sees them all, with triage's tiers, and says yes first.
-	tiers := confirmTickets(cfg, tickets, answers, os.Stdout)
+	tiers := confirmTickets(cfg, "the prompt", tickets, answers, os.Stdout)
 	if tiers == nil {
 		return nil
 	}
@@ -309,14 +312,19 @@ func assignTickets(cfg Config, repo Target, tickets []Ticket, tiers map[string]t
 	}
 	live, taken := map[string]string{}, map[string]bool{}
 	for k, a := range all {
-		if !a.withdrawn {
-			live[k], taken[a.agent] = a.agent, true
+		// A withdrawn ticket keeps its agent's name: it stays on the run board and can be
+		// reinstated. Only a merge, or clearing its directory, frees the name.
+		if !a.merged {
+			taken[a.agent] = true
+		}
+		if !a.withdrawn && !a.merged {
+			live[k] = a.agent
 		}
 	}
 	repoDir := cmp.Or(flagRepoDir, checkoutDir(repo))
 	if !flagDryRun {
 		fetch := "cd -- " + remoteQuote(repoDir) + " && git fetch --quiet " + shellQuote(flagRemote)
-		if out, err := exec.Command(sshBin(), cfg.Host, fetch).CombinedOutput(); err != nil {
+		if out, err := remoteSh(cfg.Host, fetch).CombinedOutput(); err != nil {
 			return fmt.Errorf("fetching %s in %s:%s: %w (%s)", flagRemote, cfg.Host, repoDir, err, strings.TrimSpace(string(out)))
 		}
 	}
@@ -337,6 +345,12 @@ func assignTickets(cfg Config, repo Target, tickets []Ticket, tiers map[string]t
 				"To assign it again, clear them there first, which deletes %s's work:\n"+
 				"  git -C %s worktree remove --force %s\n  git -C %s branch -D %s\n  rm -r %s",
 				t.Key, cfg.Host, a.agent, repoDir, a.worktree, repoDir, a.branch, repo.ticketPath(cfg.RemoteDir, t.Key)))
+			continue
+		}
+		// Its worktree and branch are gone with the merge, but its directory records the PR.
+		if a, ok := all[t.Key]; ok && a.merged {
+			o.add(label, fmt.Errorf("%s was merged. To assign it again, remove its record on %s first:\n  rm -r %s",
+				t.Key, cfg.Host, repo.ticketPath(cfg.RemoteDir, t.Key)))
 			continue
 		}
 		// Asked now, not when the PR opens an hour of agent work later.
@@ -365,6 +379,11 @@ func assignTickets(cfg Config, repo Target, tickets []Ticket, tiers map[string]t
 			o.add(label, fmt.Errorf("%w: dry run", errNothingToDo))
 			continue
 		}
+		// Assigning is the operator's approval: this ticket may now publish on its own (ADR 0004).
+		if err := approve(repo.Slug(), t.Key); err != nil {
+			warn(fmt.Sprintf("%s is assigned, but recording its approval on this Mac failed, so its PR "+
+				"waits for Up on the run board: %v", t.Key, err))
+		}
 		job.label = name + " " + t.Key
 		jobs = append(jobs, job)
 	}
@@ -390,7 +409,7 @@ func assign(cfg Config, repo Target, repoDir string, t Ticket, a rosterAgent, ti
 		`printf '%s\n%s\n' "$w" "$b"`
 	// Stdout only: git's warnings go to stderr, and one in the output became the worktree path.
 	var stderr strings.Builder
-	addCmd := exec.Command(sshBin(), cfg.Host, add)
+	addCmd := remoteSh(cfg.Host, add)
 	addCmd.Stderr = &stderr
 	out, err := addCmd.Output()
 	if err != nil {
@@ -428,13 +447,7 @@ func assign(cfg Config, repo Target, repoDir string, t Ticket, a rosterAgent, ti
 		return nil, err
 	}
 	run.Ticket = t.Key
-	return &agentJob{run: run, report: func() error {
-		if _, err := loadPRDraft(cfg, Target{Owner: repo.Owner, Repo: repo.Repo, Ticket: t.Key}, true); err != nil {
-			return fmt.Errorf("%s finished without a PR description in %s:%s: %w", agent, cfg.Host, dir, err)
-		}
-		fmt.Printf("%s has a PR description in %s:%s; `sand up` opens the draft PR\n", agent, cfg.Host, dir)
-		return nil
-	}}, nil
+	return &agentJob{run: run}, nil
 }
 
 func workPrompt(t Ticket, agent, branch, dir string) string {
@@ -446,8 +459,11 @@ func workPrompt(t Ticket, agent, branch, dir string) string {
 			"%s/pr-title.txt and the PR body as GitHub Markdown to %s/pr-description.md. Add no Jira or "+
 			"Fixes line: sand adds the ticket's link (%s) itself. For both, use the voice skill's pr-description register when it is "+
 			"there (~/.claude/voice/rules.md, ~/.claude/voice/voice.md). If the ticket cannot be done "+
-			"as written, write no PR description and end by saying why. Do not run sand or gh, or push.",
-		agent, t.Key, branch, dir, branch, branch, dir, dir, t.Key)
+			"as written, write no PR description and end by saying why. If you are stuck, or need a decision "+
+			"only the operator can make, ask through the sand skill's help section, in %s, rather than "+
+			"ending with a question nobody will read. "+
+			"Do not run sand or gh, or push.",
+		agent, t.Key, branch, dir, branch, branch, dir, dir, t.Key, path.Join(path.Dir(path.Dir(dir)), "help"))
 }
 
 // inboxName is the shape of a file the run board leaves in the inbox. The name reaches ssh
@@ -468,7 +484,7 @@ func newFromInbox(cfg Config, answers *bufio.Reader) error {
 		`for f in "$d"/*.csv "$d"/*.csv.taking; do [ -f "$f" ] && [ ! -L "$f" ] && printf 'file\t%s\t%s\t%s\n' "$o" "$r" "${f##*/}"; done; ` +
 		`done; exit 0`
 	var stderr strings.Builder
-	listCmd := exec.Command(sshBin(), cfg.Host, list)
+	listCmd := remoteSh(cfg.Host, list)
 	listCmd.Stderr = &stderr
 	out, err := listCmd.Output()
 	if err != nil {
@@ -482,6 +498,11 @@ func newFromInbox(cfg Config, answers *bufio.Reader) error {
 			warn(fmt.Sprintf("%s:%s/%s/%s or its inbox is a symlink; skipped", cfg.Host, cfg.RemoteDir, f[1], f[2]))
 		case len(f) == 4 && f[0] == "file":
 			repo := Target{Owner: f[1], Repo: f[2]}
+			// Asked in a dialog with nobody at a terminal: only repos this Mac works on, since any
+			// agent can make an inbox, and a dialog is easy to approve out of habit.
+			if flagDialog && !slices.Contains(checkoutRepos(cfg), repo.Slug()) {
+				continue
+			}
 			files[repo] = append(files[repo], f[3])
 		}
 	}
@@ -534,7 +555,7 @@ func takeInbox(cfg Config, repo Target, listed []string, answers *bufio.Reader) 
 			claim.WriteString(" " + shellQuote(f))
 		}
 		claim.WriteString(`; do [ -f "$f" ] && mv -- "$f" "$f.taking" && printf '%s\n' "$f"; done; exit 0`)
-		out, err := exec.Command(sshBin(), cfg.Host, claim.String()).Output()
+		out, err := remoteSh(cfg.Host, claim.String()).Output()
 		if err != nil {
 			return fmt.Errorf("claiming the inbox files on %s: %w", cfg.Host, err)
 		}
@@ -551,7 +572,7 @@ func takeInbox(cfg Config, repo Target, listed []string, answers *bufio.Reader) 
 		if flagDryRun && slices.Contains(waiting, f) {
 			src = f
 		}
-		raw, err := exec.Command(sshBin(), cfg.Host, "cat -- "+remoteQuote(path.Join(inbox, src))).Output()
+		raw, err := remoteSh(cfg.Host, "cat -- "+remoteQuote(path.Join(inbox, src))).Output()
 		if err != nil {
 			return fmt.Errorf("reading %s:%s/%s: %w", cfg.Host, inbox, src, err)
 		}
@@ -564,7 +585,7 @@ func takeInbox(cfg Config, repo Target, listed []string, answers *bufio.Reader) 
 			}
 			continue
 		}
-		got := confirmTickets(cfg, ts, answers, os.Stdout)
+		got := confirmTickets(cfg, repo.Slug()+" inbox/"+f, ts, answers, os.Stdout)
 		if flagDryRun {
 			continue
 		}
@@ -595,9 +616,88 @@ func moveInbox(cfg Config, inbox, f, to, why string) {
 	if why != "" {
 		remote += " && cat > " + shellQuote(dest+".error")
 	}
-	cmd := exec.Command(sshBin(), cfg.Host, remote)
+	cmd := remoteSh(cfg.Host, remote)
 	cmd.Stdin = strings.NewReader(why + "\n")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		warn(fmt.Sprintf("could not move %s.taking to %s/ on %s (%v, %s); the next run takes it again", f, to, cfg.Host, err, strings.TrimSpace(string(out))))
 	}
+}
+
+// checkAudit is the gate before a ticket's PR opens: every branch check has run, GLM's audit and
+// then the peer review, and the agent's session that took each one's findings in has finished. The
+// marker files are the agent's to write, so the gate also checks what a dispatched check leaves:
+// a run of that kind on record for this ticket whose log holds a report, and a resume run for it
+// that finished. That stops a careless or lazy forgery. It is not a boundary: everything on the box
+// runs as one user, which could write the runs too (docs/workflow.md).
+func checkAudit(cfg Config, target Target) error {
+	dir := target.ticketPath(cfg.RemoteDir, target.Ticket)
+	runs := remoteQuote(path.Join(cfg.RemoteDir, segment(target.Owner), segment(target.Repo), "runs"))
+	// run.md is YAML, which quotes a key that reads as a number: a task's is `ticket: "10000"`.
+	ticket := "-e " + shellQuote("ticket: "+target.Ticket) + " -e " + shellQuote(`ticket: "`+target.Ticket+`"`)
+	id := `[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]`
+	// check prints where one branch check stands and returns 1, or returns 0 when it is answered.
+	check := `check() { n=$1 h=$2; ` +
+		`[ -e "$n.md" ] || { echo "none $n"; return 1; }; ` +
+		`if grep -q '^outcome: failed' "$n.md"; then echo "failed $n"; cat "$n.md"; return 1; fi; ` +
+		`a=$(fm run "$n.md"); case $a in ` + id + `) ;; *) echo "forged $n"; return 1 ;; esac; ` +
+		`grep -qx "kind: $n" ` + runs + `/"$a"/run.md && grep -qxF ` + ticket + ` ` + runs + `/"$a"/run.md && ` +
+		`grep -qF "$h" ` + runs + `/"$a"/log || { echo "forged $n"; return 1; }; ` +
+		`r=$(fm run "$n-resumed.md" 2>/dev/null); ` +
+		`case $r in "") echo "answering $n"; return 1 ;; none) return 0 ;; ` + id + `) ;; *) echo "forged $n"; return 1 ;; esac; ` +
+		`grep -q '^kind: resume$' ` + runs + `/"$r"/run.md && grep -qxF ` + ticket + ` ` + runs + `/"$r"/run.md || { echo "forged $n"; return 1; }; ` +
+		`[ -e ` + runs + `/"$r"/end.md ] || { echo "answering $n"; return 1; }; ` +
+		`o=$(fm outcome ` + runs + `/"$r"/end.md); [ "$o" = finished ] || { echo "resume-failed $n $o $r"; return 1; }; return 0; }; `
+	var remote strings.Builder
+	remote.WriteString("cd " + remoteQuote(dir) + " 2>/dev/null || exit 0; " +
+		`if [ -e dispatch-error.md ]; then echo error; cat dispatch-error.md; exit 0; fi; ` +
+		`fm() { sed -n "2,/^---$/s/^$1: //p" "$2"; }; ` + check)
+	for _, c := range branchChecks {
+		remote.WriteString("check " + shellQuote(c.name) + " " + shellQuote(c.head) + " || exit 0; ")
+	}
+	remote.WriteString("echo done")
+	out, err := boxShell(cfg.Host, remote.String()).Output()
+	if err != nil {
+		return fmt.Errorf("reading %s's checks on %s: %w", target.Ticket, cfg.Host, err)
+	}
+	line, rest, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	f := strings.Fields(line)
+	if len(f) == 0 {
+		return fmt.Errorf("%s's checks could not be read on %s", target.Ticket, cfg.Host)
+	}
+	label := "audit"
+	for _, c := range branchChecks {
+		if len(f) > 1 && f[1] == c.name {
+			label = c.label
+		}
+	}
+	switch f[0] {
+	case "done":
+		return nil
+	case "error":
+		return fmt.Errorf("the box's dispatcher cannot take %s's next step, so its PR does not open:\n%s",
+			target.Ticket, indent(frontMatterBody(rest), "  "))
+	case "failed":
+		return fmt.Errorf("%s's %s failed, so its PR does not open:\n%s", target.Ticket, label, indent(frontMatterBody(rest), "  "))
+	case "forged":
+		return fmt.Errorf("%s's %s markers do not match a run the dispatcher made, so its PR does not open. "+
+			"Delete its *-run.md, .md and -resumed.md in %s:%s, then `sand dispatch` runs it again",
+			target.Ticket, label, cfg.Host, dir)
+	case "answering":
+		return fmt.Errorf("%w: its agent is still answering its %s", errNothingToDo, label)
+	case "resume-failed":
+		if len(f) == 4 {
+			return fmt.Errorf("%s's agent did not answer its %s: its resume run %s ended %s (log: %s:%s/%s/log). "+
+				"Once the cause is fixed, Retry on the run board, or delete %s-resumed.md in %s:%s and `sand dispatch`",
+				target.Ticket, label, f[3], f[2], cfg.Host,
+				path.Join(cfg.RemoteDir, segment(target.Owner), segment(target.Repo), "runs"), f[3], f[1], cfg.Host, dir)
+		}
+	}
+	// No such check yet, and nothing running will start it: start it here.
+	if _, err := installBoxBinary(cfg, os.Stdout); err == nil {
+		_ = writeAuditModel(cfg)
+		if err := kickDispatch(cfg); err == nil {
+			return fmt.Errorf("%w: started its %s; `sand up` opens the PR once its agent has answered it", errNothingToDo, label)
+		}
+	}
+	return fmt.Errorf("%w: waiting for its %s, and the box's dispatcher would not start; `sand dispatch` says why", errNothingToDo, label)
 }

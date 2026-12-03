@@ -2,7 +2,7 @@
 
 | | Mac | sandbox (whatever `sand config get host` says) |
 |---|---|---|
-| runs `sand` | yes | no |
+| runs `sand` | yes | only `sand box dispatch` and `sand box events`, installed by the Mac (ADRs 0002, 0003) |
 | `gh`, the GitHub API | yes | no |
 | `git pull` from GitHub | no | yes, read only |
 | `git push` to GitHub | yes | no |

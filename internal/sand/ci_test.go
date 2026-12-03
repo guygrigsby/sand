@@ -188,7 +188,7 @@ func TestCIPullKeepsNotesAndRefreshesAGreenCheck(t *testing.T) {
 	}
 }
 
-func TestCIPullStartsTheAgentAndReportsBack(t *testing.T) {
+func TestCIPullStartsTheAgentAndReturns(t *testing.T) {
 	remoteBase, _ := harness(t)
 	home := os.Getenv("HOME")
 	if err := os.MkdirAll(filepath.Join(home, "projects", "r"), 0o755); err != nil {
@@ -207,6 +207,7 @@ func TestCIPullStartsTheAgentAndReportsBack(t *testing.T) {
 	if err := runCIPull(pr42); err != nil {
 		t.Fatalf("ci pull: %v", err)
 	}
+	waitForRuns(t, remoteBase)
 
 	ran := read(t, agentLog)
 	cwd, prompt, _ := strings.Cut(strings.TrimSpace(ran), "\n")
@@ -219,7 +220,7 @@ func TestCIPullStartsTheAgentAndReportsBack(t *testing.T) {
 		}
 	}
 	printed := out()
-	for _, want := range []string{"worked", "deadbee", "next: sand up"} {
+	for _, want := range []string{"started", "as sand-r-"} {
 		if !strings.Contains(printed, want) {
 			t.Errorf("output missing %q:\n%s", want, printed)
 		}

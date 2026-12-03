@@ -114,7 +114,7 @@ case "$*" in
     fi
     ;;
 esac
-exec /bin/sh -c "$*"
+exec $(command -v zsh || echo /bin/sh) -c "$*"
 `
 			if err := os.WriteFile(shim, []byte(body), 0o755); err != nil {
 				t.Fatal(err)

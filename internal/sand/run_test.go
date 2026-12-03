@@ -2,6 +2,7 @@ package sand
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,11 +20,11 @@ func testRun(t *testing.T, argv ...string) AgentRun {
 	return AgentRun{
 		Host: "box", Dir: co, Lock: filepath.Join(base, "locks", "r.lock"),
 		Command: argv, Prompt: "the prompt", Kind: "review", Session: "11111111-2222-4333-8444-555555555555",
-		Unit: "sand-r-" + runID(), RunDir: filepath.Join(base, "o", "r", "runs", "1"), Out: &lockedBuffer{},
+		Unit: "sand-r-" + runID(), RunDir: filepath.Join(base, "o", "r", "runs", runID()), Out: &lockedBuffer{},
 	}
 }
 
-// lockedBuffer is a bytes.Buffer two goroutines can write: RunAgent's stream and ssh's stderr.
+// lockedBuffer is a bytes.Buffer two goroutines can write: ssh's stdout and its stderr.
 type lockedBuffer struct {
 	mu sync.Mutex
 	b  bytes.Buffer
@@ -41,6 +42,16 @@ func (l *lockedBuffer) String() string {
 	return l.b.String()
 }
 
+// runToEnd starts r and waits for its end, which end.sh records: nothing follows a run any more.
+func runToEnd(t *testing.T, r AgentRun) string {
+	t.Helper()
+	if err := startAgent(r); !errors.Is(err, errStarted) {
+		t.Fatalf("start: %v\n%s", err, r.Out)
+	}
+	waitFor(t, filepath.Join(r.RunDir, "end.md"))
+	return read(t, filepath.Join(r.RunDir, "end.md"))
+}
+
 func waitFor(t *testing.T, path string) {
 	t.Helper()
 	for range 100 {
@@ -54,41 +65,17 @@ func waitFor(t *testing.T, path string) {
 
 func TestRunRecordsItsStartAndItsEnd(t *testing.T) {
 	r := testRun(t, "sh", "-c", `echo "in $(pwd)"`)
-	if err := RunAgent(r); err != nil {
-		t.Fatalf("run: %v\n%s", err, r.Out)
-	}
+	end := runToEnd(t, r)
 	rec := read(t, filepath.Join(r.RunDir, "run.md"))
 	for _, want := range []string{"kind: review", "session: 11111111-2222-4333-8444-555555555555", "unit: " + r.Unit, "the prompt"} {
 		if !strings.Contains(rec, want) {
 			t.Errorf("run.md missing %q:\n%s", want, rec)
 		}
 	}
-	if end := read(t, filepath.Join(r.RunDir, "end.md")); !strings.Contains(end, "outcome: finished") {
+	if !strings.Contains(end, "outcome: finished") {
 		t.Errorf("end.md:\n%s", end)
 	}
-	if out := r.Out.(*lockedBuffer).String(); !strings.Contains(out, "in "+r.Dir) {
-		t.Errorf("the log was not streamed back:\n%s\nlog file:\n%s", out, read(t, filepath.Join(r.RunDir, "log")))
-	}
-}
-
-// The point of a unit: losing the watcher loses nothing. The ssh that follows the log drops at
-// once, and the agent still finishes and records its end.
-func TestRunOutlivesItsWatcher(t *testing.T) {
-	r := testRun(t, "sh", "-c", "sleep 0.5; echo done")
-	ssh := filepath.Join(t.TempDir(), "ssh-drops-follow")
-	if err := os.WriteFile(ssh, []byte("#!/bin/sh\nshift\ncase \"$*\" in *follow*) exit 255 ;; esac\nexec /bin/sh -c \"$*\"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("SAND_SSH", ssh)
-	err := RunAgent(r)
-	if err == nil || !strings.Contains(err.Error(), "keeps running as "+r.Unit) {
-		t.Fatalf("want a lost-connection error naming the unit, got %v", err)
-	}
-	waitFor(t, filepath.Join(r.RunDir, "end.md"))
-	if end := read(t, filepath.Join(r.RunDir, "end.md")); !strings.Contains(end, "outcome: finished") {
-		t.Errorf("end.md:\n%s", end)
-	}
-	if log := read(t, filepath.Join(r.RunDir, "log")); !strings.Contains(log, "done") {
+	if log := read(t, filepath.Join(r.RunDir, "log")); !strings.Contains(log, "in "+r.Dir) {
 		t.Errorf("log:\n%s", log)
 	}
 }
@@ -99,22 +86,14 @@ func TestRunStoppedIsRecordedAsStopped(t *testing.T) {
 		waitFor(t, filepath.Join(os.Getenv("FAKE_SYSTEMD"), r.Unit, "child"))
 		_ = exec.Command("systemctl", "--user", "stop", r.Unit).Run()
 	}()
-	err := RunAgent(r)
-	if err == nil || !strings.Contains(err.Error(), "was stopped") {
-		t.Fatalf("want a stopped error, got %v\n%s\nlog: %s", err, r.Out, read(t, filepath.Join(r.RunDir, "log")))
-	}
-	if end := read(t, filepath.Join(r.RunDir, "end.md")); !strings.Contains(end, "outcome: stopped") {
+	if end := runToEnd(t, r); !strings.Contains(end, "outcome: stopped") {
 		t.Errorf("end.md:\n%s", end)
 	}
 }
 
-func TestRunPassesTheHarnessStatusThrough(t *testing.T) {
+func TestRunRecordsTheHarnessStatus(t *testing.T) {
 	r := testRun(t, "sh", "-c", "exit 7")
-	err := RunAgent(r)
-	if exitCode(err) != 7 && (err == nil || !strings.Contains(err.Error(), "exit status 7")) {
-		t.Fatalf("want exit status 7, got %v", err)
-	}
-	if end := read(t, filepath.Join(r.RunDir, "end.md")); !strings.Contains(end, "outcome: failed") || !strings.Contains(end, "exit_code: 7") {
+	if end := runToEnd(t, r); !strings.Contains(end, "outcome: failed") || !strings.Contains(end, "exit_code: 7") {
 		t.Errorf("end.md:\n%s", end)
 	}
 }
@@ -137,9 +116,9 @@ func TestRunScriptUnderRealSystemd(t *testing.T) {
 	if out, err := script("start", unit, dir, run, filepath.Join(dir, "lock"), "-", "sh", "-c", "echo real; exit 3").CombinedOutput(); err != nil {
 		t.Fatalf("start: %v\n%s", err, out)
 	}
-	out, err := script("follow", unit, run).Output()
-	if exitCode(err) != 3 || !strings.Contains(string(out), "real") {
-		t.Errorf("follow: status %d, output %q", exitCode(err), out)
+	waitFor(t, filepath.Join(run, "end.md"))
+	if log := read(t, filepath.Join(run, "log")); !strings.Contains(log, "real") {
+		t.Errorf("log: %q", log)
 	}
 	if end := read(t, filepath.Join(run, "end.md")); !strings.Contains(end, "exit_code: 3") {
 		t.Errorf("end.md:\n%s", end)
@@ -151,45 +130,13 @@ func TestRunScriptUnderRealSystemd(t *testing.T) {
 func TestRunLostBeforeStartDoesNotClaimARun(t *testing.T) {
 	r := testRun(t, "true")
 	ssh := filepath.Join(t.TempDir(), "ssh-drops-start")
-	if err := os.WriteFile(ssh, []byte("#!/bin/sh\nshift\ncase \"$*\" in *start*) exit 255 ;; esac\nexec /bin/sh -c \"$*\"\n"), 0o755); err != nil {
+	if err := os.WriteFile(ssh, []byte("#!/bin/sh\nshift\ncase \"$*\" in *start*) exit 255 ;; esac\nexec $(command -v zsh || echo /bin/sh) -c \"$*\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("SAND_SSH", ssh)
-	err := RunAgent(r)
-	if err == nil || strings.Contains(err.Error(), "keeps running") {
+	err := startAgent(r)
+	if err == nil || errors.Is(err, errStarted) || strings.Contains(err.Error(), "keeps running") {
 		t.Fatalf("want a not-started error, got %v", err)
-	}
-}
-
-// Closing the ssh that follows a run kills `follow` on the box while the agent keeps going. It
-// wrote `outcome: lost` for agents that were still working, and the run board showed them lost.
-func TestFollowKilledWhileTheRunGoesOnRecordsNothing(t *testing.T) {
-	r := testRun(t, "sh", "-c", "x")
-	script := func(args ...string) *exec.Cmd {
-		c := exec.Command("sh", append([]string{"-s", "--"}, args...)...)
-		c.Stdin = strings.NewReader(runScript)
-		return c
-	}
-	// An agent prints all the time, which is what makes tail write into the closed pipe and die.
-	agent := "while :; do echo working; sleep 0.05; done"
-	if out, err := script("start", r.Unit, r.Dir, r.RunDir, r.Lock, "-", "sh", "-c", agent).CombinedOutput(); err != nil {
-		t.Fatalf("start: %v\n%s", err, out)
-	}
-	t.Cleanup(func() { _ = exec.Command("systemctl", "--user", "stop", r.Unit).Run() })
-	follow := script("follow", r.Unit, r.RunDir)
-	stdout, err := follow.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := follow.Start(); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(300 * time.Millisecond)
-	stdout.Close() // the ssh connection is gone
-	_ = follow.Wait()
-	time.Sleep(500 * time.Millisecond)
-	if end, err := os.ReadFile(filepath.Join(r.RunDir, "end.md")); err == nil {
-		t.Errorf("follow recorded an end for a run still going:\n%s", end)
 	}
 }
 
@@ -229,4 +176,41 @@ func TestRunUnitCarriesANumericTaskKey(t *testing.T) {
 	if !strings.Contains(string(env), "SAND_TICKET=10000") {
 		t.Errorf("environment %q", env)
 	}
+}
+
+// A command that starts agents returns once they are started: the run board and watch follow
+// them, and the operator's terminal is not held for an hour of agent work.
+func TestStartingAgentsDoesNotWaitForThem(t *testing.T) {
+	r := testRun(t, "sh", "-c", `while [ ! -e "$0" ]; do sleep 0.1; done`, filepath.Join(t.TempDir(), "release"))
+	release := r.Command[3]
+	t.Cleanup(func() { os.WriteFile(release, nil, 0o644) })
+	job := &agentJob{label: "o/r#1", run: r}
+	done := make(chan []error, 1)
+	go func() { done <- runAgents(Config{Host: "box"}, []*agentJob{job}) }()
+	select {
+	case errs := <-done:
+		if len(errs) != 1 || errs[0] != nil && !errors.Is(errs[0], errStarted) {
+			t.Errorf("errs %v", errs)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("runAgents waited for the agent to finish")
+	}
+	if _, err := os.Stat(filepath.Join(r.RunDir, "end.md")); err == nil {
+		t.Error("the agent ended before it was released")
+	}
+}
+
+// waitForRuns waits until every run started under base has ended: a command returns as soon as
+// its agents are started, and a test that reads what they wrote has to wait for them.
+func waitForRuns(t *testing.T, base string) {
+	t.Helper()
+	for range 200 {
+		runs, _ := filepath.Glob(filepath.Join(base, "*", "*", "runs", "*", "run.md"))
+		ended, _ := filepath.Glob(filepath.Join(base, "*", "*", "runs", "*", "end.md"))
+		if len(runs) > 0 && len(ended) == len(runs) {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("runs under %s never all ended", base)
 }

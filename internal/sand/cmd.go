@@ -24,6 +24,9 @@ var (
 	flagHost        string
 	flagRemoteDir   string
 	flagPR          string
+	flagTicket      string
+	flagMergeOf     string
+	flagOpenOnly    bool
 	flagDryRun      bool
 	flagAll         bool
 	flagRemote      string
@@ -37,6 +40,7 @@ var (
 	flagLogLines    int
 	flagSkillRemote bool
 	flagInbox       bool
+	flagDialog      bool
 )
 
 // betweenPosts is a base courtesy delay between reply POSTs. The replies endpoint sends
@@ -66,7 +70,7 @@ func root() *cobra.Command {
 	}
 	c.PersistentFlags().StringVar(&flagHost, "host", "", "sandbox ssh alias or user@host (overrides config)")
 	c.PersistentFlags().StringVar(&flagRemoteDir, "remote-dir", "", "base dir on the sandbox (overrides config)")
-	c.AddCommand(ciCmd(), cleanupCmd(), commentsCmd(), configCmd(), initCmd(), issueCmd(), newCmd(), prCmd(), shotCmd(),
+	c.AddCommand(boxCmd(), watchCmd(), ciCmd(), cleanupCmd(), dispatchCmd(), pullCmd(), commentsCmd(), configCmd(), initCmd(), issueCmd(), newCmd(), prCmd(), shotCmd(),
 		signCmd(), skillCmd(), statusCmd(), upCmd())
 	return c
 }
@@ -142,6 +146,7 @@ func newCmd() *cobra.Command {
 	c.Flags().StringVar(&flagAgent, "agent", "", "run this command on the box instead of the configured harness")
 	c.Flags().StringVar(&flagRepoDir, "repo-dir", "", "repo checkout on the box (default ~/projects/<repo>)")
 	c.Flags().BoolVar(&flagInbox, "inbox", false, "take the CSVs waiting in every repo's inbox on the box, asking about each")
+	c.Flags().BoolVar(&flagDialog, "dialog", false, "ask in a macOS dialog, not the terminal: how sand watch runs it")
 	return c
 }
 
@@ -221,7 +226,7 @@ func runPRCreate(cmd *cobra.Command) error {
 	}
 	var without []boxBranch
 	for _, b := range branches {
-		if !b.hasPR {
+		if !b.hasPR && !b.main {
 			without = append(without, b)
 		}
 	}
@@ -251,7 +256,7 @@ func draftPR(cfg Config, b boxBranch) (*agentJob, error) {
 		return nil, err
 	}
 	base := flagRemote + "/" + flagBase
-	out, err := exec.Command(sshBin(), cfg.Host, "cd -- "+remoteQuote(co.dir)+" && git rev-list --count "+
+	out, err := remoteSh(cfg.Host, "cd -- "+remoteQuote(co.dir)+" && git rev-list --count "+
 		remoteQuote(base)+"..HEAD").Output()
 	if err != nil {
 		return nil, fmt.Errorf("cannot count the commits %s:%s has over %s, so no draft was started: %v\n"+
@@ -272,18 +277,7 @@ func draftPR(cfg Config, b boxBranch) (*agentJob, error) {
 	if err := clearPRDraft(cfg, target); err != nil {
 		return nil, err
 	}
-	return &agentJob{run: run, report: func() error {
-		draft, err := loadPRDraft(cfg, target, true)
-		if errors.Is(err, errNothingToDo) {
-			return fmt.Errorf("the agent exited without writing %s:%s/pr-description.md; what it printed above says why",
-				cfg.Host, draftDir)
-		}
-		if err != nil {
-			return err
-		}
-		fmt.Printf("drafted %q at %s:%s\nread it, then `sand up` opens the PR\n", draft.Title, cfg.Host, draftDir)
-		return nil
-	}}, nil
+	return &agentJob{run: run}, nil
 }
 
 func upCmd() *cobra.Command {
@@ -305,6 +299,8 @@ func upCmd() *cobra.Command {
 	c.Flags().StringVar(&flagPR, "pr", "", "PR number or URL (default: every box branch with a PR)")
 	c.Flags().StringVar(&flagRemote, "remote", "origin", "remote to compare against and push to")
 	c.Flags().StringVar(&flagBase, "base", "main", "base branch on that remote")
+	c.Flags().StringVar(&flagTicket, "ticket", "", "only the box branch for this ticket key")
+	c.Flags().BoolVar(&flagOpenOnly, "open-only", false, "only open a PR: refuse a branch that already has one (how sand watch publishes)")
 	c.Flags().BoolVarP(&flagYes, "yes", "y", false, "skip the confirmation before rewriting history")
 	c.Flags().BoolVar(&flagOtherAuth, "allow-other-authors", false,
 		"sign commits made by someone other than this machine's git identity")
@@ -319,8 +315,24 @@ func runUp(cmd *cobra.Command, args []string) error {
 	if len(args) > 0 || flagPR != "" {
 		return runUpTarget(cmd, args, nil)
 	}
+	lazyHeaders = true
+	defer func() { lazyHeaders = false }()
 	return eachBoxBranch(cmd, func(b boxBranch) error {
+		if b.main {
+			printHeader()
+			// A repo that takes no PRs: sign what is past the remote and fast-forward it.
+			if err := signBranch(cmd, b.target.Branch, flagYes, true, !flagDryRun); err != nil {
+				return err
+			}
+			if err := ensurePushed(b.target.Branch); err != nil || flagDryRun {
+				return err
+			}
+			return verifiedOnGitHub(b.target, b.target.Branch)
+		}
 		if b.hasPR {
+			if flagOpenOnly {
+				return fmt.Errorf("%s already has a PR, and --open-only opens one or does nothing", b.target.Branch)
+			}
 			return runUpTarget(cmd, b.prArgs(), nil)
 		}
 		cfg, err := Resolve(flagHost, flagRemoteDir)
@@ -372,10 +384,21 @@ func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
 				return err
 			}
 			description = withFixes(description, link)
+			if err := checkPublishable(cfg, target, branch); err != nil {
+				return err
+			}
+			if err := checkAudit(cfg, target); err != nil {
+				return err
+			}
 		}
+		printHeader()
 		fmt.Printf("Title:   %q\n", target.Title)
-		fmt.Printf("Body:\n%s\n", indent(firstLines(string(description), 12), "  | "))
+		// The body is shown when the operator is about to be asked to open it, not otherwise.
+		if target.Ticket == "" {
+			fmt.Printf("Body:\n%s\n", indent(firstLines(string(description), 12), "  | "))
+		}
 	} else {
+		printHeader()
 		fmt.Printf("PR:      %s#%d %q\n", target.Slug(), target.Number, target.Title)
 	}
 	fmt.Printf("Branch:  %s → %s/%s\n", branch, flagRemote, flagBase)
@@ -388,19 +411,29 @@ func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
 		fmt.Println("dry run: nothing gets rewritten, pushed or posted")
 	}
 	// A branch with no PR is one the box put forward, so opening it is asked whatever --yes says:
-	// that flag answers for work the operator already has a PR for.
-	if create && !flagDryRun && !confirm(bufio.NewReader(cmd.InOrStdin()), os.Stdout,
+	// that flag answers for work the operator already has a PR for. A ticket's is the exception:
+	// the operator confirmed the ticket at intake, its audit has been answered, and it opens as a
+	// draft, which asks nobody for review until the operator marks it ready (ADR 0001).
+	unattended := create && target.Ticket != ""
+	if create && !unattended && !flagDryRun && !confirm(bufio.NewReader(cmd.InOrStdin()), os.Stdout,
 		fmt.Sprintf("\nSign and push %s and open it as a PR with the title and body above?", branch)) {
 		return fmt.Errorf("%w: not opened", errNothingToDo)
 	}
 
 	fmt.Println("\n1/4 sign")
 	boxURL, boxHost, boxCo := thisRepoOnBox(branch)
+	// With nobody to answer a prompt, signing's narration is kept and shown only if it fails:
+	// what up says after it is the news. A prompt needs it, so then it streams as before.
+	var signOut io.Writer = os.Stdout
+	var signLog bytes.Buffer
+	if flagYes || unattended {
+		signOut = &signLog
+	}
 	res, err := signWorktree(SignOpts{
 		Branch:            branch,
 		Remote:            flagRemote,
 		Base:              flagBase,
-		Yes:               flagYes,
+		Yes:               flagYes || unattended,
 		AllowOtherAuthors: flagOtherAuth,
 		Box:               boxURL,
 		BoxHost:           boxHost,
@@ -410,9 +443,10 @@ func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
 		Push:   !flagDryRun,
 		DryRun: flagDryRun,
 		In:     cmd.InOrStdin(),
-		Out:    os.Stdout,
+		Out:    signOut,
 	})
 	if err != nil {
+		os.Stdout.Write(signLog.Bytes())
 		return err
 	}
 	if res.Cancelled {
@@ -438,6 +472,12 @@ func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
 		if flagDryRun {
 			fmt.Printf("  dry run: would open a PR for %s from %s\n", target.Title, branch)
 			return nil
+		}
+		// Asked again: signing takes minutes, and a withdrawal in them is still a withdrawal.
+		if target.Ticket != "" {
+			if err := checkPublishable(cfg, target, branch); err != nil {
+				return err
+			}
 		}
 		if target, err = createPullRequest(target, description); err != nil {
 			return err
@@ -465,6 +505,9 @@ func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
 			len(unverified))
 	}
 
+	if !flagDryRun {
+		recordPublication(cfg, target, branch)
+	}
 	if create {
 		fmt.Println("\n4/4 replies\n  no review replies yet")
 		return nil
@@ -475,6 +518,33 @@ func runUpTarget(cmd *cobra.Command, args []string, preset *Target) error {
 		return err
 	}
 	fmt.Println("  no review threads pulled")
+	return nil
+}
+
+// verifiedOnGitHub asks GitHub whether the branch's pushed head carries a signature it verified.
+// A key signs fine on the Mac and lands unverified when it is not on the GitHub account, which only
+// GitHub can say; the PR path asks the same of every commit in the PR.
+func verifiedOnGitHub(repo Target, branch string) error {
+	sha, err := gitCmd{out: os.Stdout}.capture("rev-parse", flagRemote+"/"+branch)
+	if err != nil {
+		return err
+	}
+	var c struct {
+		Commit struct {
+			Verification struct {
+				Verified bool   `json:"verified"`
+				Reason   string `json:"reason"`
+			} `json:"verification"`
+		} `json:"commit"`
+	}
+	if err := ghJSON(&c, "api", "repos/"+repo.Slug()+"/commits/"+sha); err != nil {
+		return fmt.Errorf("asking GitHub about %s's signature: %w", short(sha), err)
+	}
+	if v := c.Commit.Verification; !v.Verified {
+		return fmt.Errorf("%s is pushed, and GitHub reports %s not verified (%s): the signing key is probably "+
+			"not on the GitHub account (Settings → SSH and GPG keys, as a signing key)", branch, short(sha), v.Reason)
+	}
+	fmt.Printf("  GitHub reports %s verified\n", short(sha))
 	return nil
 }
 
@@ -521,6 +591,18 @@ func ensurePushed(branch string) error {
 	return nil
 }
 
+func dispatchCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "dispatch",
+		Short: "Run the box's dispatcher once: help requests and audits for work that is waiting",
+		Long: "Every run ending starts the dispatcher on the box by itself. This installs the box's\n" +
+			"sand and runs it once, which moves tickets that finished before the dispatcher was\n" +
+			"installed, or a step whose cause has been fixed.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error { return runDispatch() },
+	}
+}
+
 func cleanupCmd() *cobra.Command {
 	var yes bool
 	c := &cobra.Command{
@@ -548,11 +630,28 @@ func signCmd() *cobra.Command {
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
-				return signBranch(cmd, args[0], flagYes)
+				main := false
+				if args[0] == flagBase {
+					// An error here leaves main refused, which is the safe answer, but says why rather
+					// than letting the refusal name the wrong cause.
+					cfg, err := Resolve(flagHost, flagRemoteDir)
+					var repo Target
+					if err == nil {
+						repo, err = currentRepo()
+					}
+					if err != nil {
+						warn(fmt.Sprintf("cannot tell whether %s is in push_main: %v", args[0], err))
+					} else {
+						main = pushesMain(cfg, repo)
+					}
+				}
+				return signBranch(cmd, args[0], flagYes, main, flagPush)
 			}
-			// --yes answers for branches the operator has a PR for. One without is one the box put
-			// forward, so its diffstat is shown and asked about whatever the flag says.
-			return eachBoxBranch(cmd, func(b boxBranch) error { return signBranch(cmd, b.target.Branch, flagYes && b.hasPR) })
+			// --yes answers for branches the operator has a PR for, or opted into with push_main.
+			// Any other is one the box put forward, so its diffstat is asked about whatever it says.
+			return eachBoxBranch(cmd, func(b boxBranch) error {
+				return signBranch(cmd, b.target.Branch, flagYes && (b.hasPR || b.main), b.main, flagPush)
+			})
 		},
 	}
 	c.Flags().StringVar(&flagRemote, "remote", "origin", "remote to compare against and push to")
@@ -561,19 +660,21 @@ func signCmd() *cobra.Command {
 	c.Flags().BoolVar(&flagOtherAuth, "allow-other-authors", false,
 		"sign commits made by someone other than this machine's git identity")
 	c.Flags().BoolVar(&flagPush, "push", false, "push with --force-with-lease once verified, without asking")
+	c.Flags().StringVar(&flagMergeOf, "merge-of", "", "sign only if the tip is one merge of the base into this PR head (how sand watch signs a conflict merge)")
 	c.Flags().BoolVar(&flagDryRun, "dry-run", false, "show what would be signed, rewrite nothing and push nothing")
 	return c
 }
 
 // signBranch signs one named branch, in the local checkout that has it or a temporary one.
-func signBranch(cmd *cobra.Command, branch string, yes bool) error {
+func signBranch(cmd *cobra.Command, branch string, yes, main, push bool) error {
 	boxURL, boxHost, co := thisRepoOnBox(branch)
 	_, err := signWorktree(SignOpts{
 		Branch:            branch,
 		Remote:            flagRemote,
 		Base:              flagBase,
 		Yes:               yes,
-		Push:              flagPush,
+		Push:              push,
+		Main:              main,
 		DryRun:            flagDryRun,
 		In:                cmd.InOrStdin(),
 		Out:               cmd.OutOrStdout(),
@@ -581,6 +682,7 @@ func signBranch(cmd *cobra.Command, branch string, yes bool) error {
 		Box:               boxURL,
 		BoxHost:           boxHost,
 		BoxDir:            co.dir,
+		MergeOf:           flagMergeOf,
 	})
 	return err
 }
@@ -752,6 +854,20 @@ func ensureRemoteSkill(cfg Config, out io.Writer) error {
 	}
 	if got.Changed() {
 		reportSkill(out, cfg.Host, got)
+	}
+	// The dispatcher's binary travels with the skill. Without it agents still run; what is lost
+	// is the help and audit steps between runs, so it warns rather than stops.
+	changed, err := installBoxBinary(cfg, out)
+	switch {
+	case err != nil:
+		warn(err.Error())
+	case writeAuditModel(cfg) != nil:
+		warn("could not write the audit model on " + cfg.Host)
+	case changed:
+		// A new dispatcher catches up on what waited while there was none, or an older one.
+		if err := kickDispatch(cfg); err != nil {
+			warn(err.Error())
+		}
 	}
 	if len(got.Absent) == len(harnesses) {
 		// The file is there and nothing reads it. The agent still starts, since it may be
@@ -1001,12 +1117,7 @@ func ciTarget(cfg Config, target Target) (*agentJob, error) {
 	}
 	// Either way: an agent that died halfway may still have fixed most of them, and which
 	// ones is the difference between re-running and reading the files by hand.
-	return &agentJob{run: run, report: func() error {
-		if err := reportCIProgress(cfg, ciPath); err != nil {
-			warn(fmt.Sprintf("could not read the checks back: %v", err))
-		}
-		return nil
-	}}, nil
+	return &agentJob{run: run}, nil
 }
 
 // hintAll is the difference between "the PR is green" and "gh answered with nothing", which
@@ -1096,40 +1207,6 @@ func loadCIFiles(dir string) ([]CIFailure, error) {
 		out = append(out, f)
 	}
 	return out, nil
-}
-
-// reportCIProgress says which checks came back with a fix recorded and which were left.
-func reportCIProgress(cfg Config, ciPath string) error {
-	dir, err := fetchDir(cfg.Host, ciPath)
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(dir)
-	files, err := loadCIFiles(dir)
-	if err != nil {
-		return err
-	}
-
-	var fixed, left int
-	fmt.Println()
-	for _, f := range files {
-		if f.Meta.Bucket != bucketFail {
-			continue
-		}
-		switch {
-		case f.Fixed():
-			fixed++
-			fmt.Printf("  worked %-28s %s\n", f.Meta.Check, f.Meta.Commit)
-		default:
-			left++
-			fmt.Printf("  left   %-28s\n", f.Meta.Check)
-		}
-	}
-	fmt.Printf("%d worked on, %d left\n", fixed, left)
-	if fixed > 0 {
-		fmt.Println("next: sand up (signs and pushes the fixes; CI re-runs on the new head)")
-	}
-	return nil
 }
 
 func configCmd() *cobra.Command {
@@ -1302,6 +1379,8 @@ func agentRun(cfg Config, target Target, co boxCheckout, kind, prompt string) (A
 		Prompt:  prompt,
 		Kind:    kind,
 		Session: session,
+		Repo:    target.Slug(),
+		PR:      target.Number,
 		Unit:    "sand-" + segment(target.Repo) + "-" + id,
 		RunDir:  path.Join(cfg.RemoteDir, segment(target.Owner), segment(target.Repo), "runs", id),
 		Out:     os.Stdout,
@@ -1326,6 +1405,54 @@ func newSessionID() string {
 }
 
 func runPull(args []string) error { return runAgentCommand(args, pullTarget) }
+
+// runPullAll is `sand pull`: a PR's review threads and its failing checks together.
+func runPullAll(args []string) error { return runAgentCommand(args, pullAllTarget) }
+
+// pullAllTarget writes the PR's threads and failing checks to the box, then readies one agent for
+// both. A PR's round of work is one checkout, so two agents would collide on its lock; one prompt
+// that covers both is what lets a single shortcut take the whole round.
+func pullAllTarget(cfg Config, target Target) (*agentJob, error) {
+	threads, err := pullTarget(cfg, target)
+	if err != nil {
+		return nil, err
+	}
+	checks, err := ciTarget(cfg, target)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case threads == nil:
+		return checks, nil
+	case checks == nil:
+		return threads, nil
+	}
+	job := threads
+	job.run.Kind = "pull"
+	job.run.Prompt += "\n\nThe same PR also has failing CI checks, in this same checkout. Once the " +
+		"review threads are done, work those too:\n\n" + checks.run.Prompt
+	return job, nil
+}
+
+func pullCmd() *cobra.Command {
+	c := &cobra.Command{
+		Use:   "pull [pr-number|pr-url]",
+		Short: "Pull a PR's review threads and failing checks to the box, and start one agent on both",
+		Long: "`comments pull` and `ci pull` in one: the threads and the failing checks land on the box,\n" +
+			"then one agent per PR works both, fixing or answering each thread and fixing each check.\n" +
+			"With no PR named it does every box branch with a PR, all their agents at once.",
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error { return runPullAll(args) },
+	}
+	c.Flags().StringVar(&flagPR, "pr", "", "PR number or URL (default: every box branch with a PR)")
+	c.Flags().BoolVar(&flagAll, "all", false, "include resolved threads, and list passing checks in the CI index")
+	c.Flags().IntVar(&flagLogLines, "log-lines", defaultLogLines, "lines of each failed log to keep, from the end")
+	c.Flags().BoolVar(&flagDryRun, "dry-run", false, "show what would be written, send nothing")
+	c.Flags().BoolVar(&flagNoAgent, "no-agent", false, "write the files and stop, starting nothing on the box")
+	c.Flags().StringVar(&flagAgent, "agent", "", "run this command on the box instead of the configured harness")
+	c.Flags().StringVar(&flagRepoDir, "repo-dir", "", "checkout on the box to run it in (default ~/projects/<repo>)")
+	return c
+}
 
 // pullTarget writes the PR's review threads to the box and readies the agent that works them.
 func pullTarget(cfg Config, target Target) (*agentJob, error) {
@@ -1466,49 +1593,7 @@ func pullTarget(cfg Config, target Target) (*agentJob, error) {
 	}
 	// Report whatever the agent's outcome: it may have answered most of the threads before it
 	// died, and knowing which is the difference between re-running and reading them by hand.
-	return &agentJob{run: run, report: func() error {
-		if err := reportProgress(cfg, target, remotePath); err != nil {
-			warn(fmt.Sprintf("could not read the threads back: %v", err))
-		}
-		return nil
-	}}, nil
-}
-
-// reportProgress says which threads came back answered, and what to run next. This is the
-// half of "hold the tunnel open" that matters after the agent has stopped talking.
-func reportProgress(cfg Config, target Target, remotePath string) error {
-	dir, err := fetchDir(cfg.Host, remotePath)
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(dir)
-	files, _, err := loadThreadFiles(dir)
-	if err != nil {
-		return err
-	}
-
-	var answered, left int
-	fmt.Println()
-	for _, tf := range files {
-		t := tf.thread
-		switch {
-		case t.Sent():
-			continue
-		case t.Reply != "":
-			answered++
-			fmt.Printf("  answered %-14s %-28s %s\n", t.Filename(), t.Location(), t.Meta.Commit)
-		default:
-			left++
-			fmt.Printf("  left     %-14s %s\n", t.Filename(), t.Location())
-		}
-	}
-	fmt.Printf("%d answered, %d left\n", answered, left)
-	if answered > 0 {
-		branch := cmp.Or(target.Branch, "<branch>")
-		fmt.Printf("next: sand up %d (signs %s, pushes it, then posts the replies)\n",
-			target.Number, branch)
-	}
-	return nil
+	return &agentJob{run: run}, nil
 }
 
 func runPush(args []string) error {
@@ -1865,4 +1950,63 @@ func byCommentID(files []threadFile) map[int64]Thread {
 		out[f.thread.Meta.CommentID] = f.thread
 	}
 	return out
+}
+
+// recordPublication writes a ticket's published.md once its PR is open and verified: the PR, its
+// URL and the signed head, the record the run board reads as "its PR is open". It is written for
+// a PR up opened and for one already open, so a PR opened before this existed gets one on its next
+// up. A branch that is not a ticket's has none. Failing to write it is a warning: the PR is open.
+func recordPublication(cfg Config, target Target, branch string) {
+	key := target.Ticket
+	if key == "" {
+		var ok bool
+		if key, ok = ticketFromBranch(cfg.BranchPrefix, branch); !ok {
+			return
+		}
+	}
+	if err := recordOpened(target.Slug(), key, target.Number); err != nil {
+		warn(fmt.Sprintf("%s's PR is open, but this Mac could not record it, so a withdrawal will not close it: %v", key, err))
+	}
+	head, err := gitCmd{out: io.Discard}.capture("rev-parse", flagRemote+"/"+branch)
+	if err != nil {
+		warn(fmt.Sprintf("%s's PR is open, but its published.md was not written: %v", key, err))
+		return
+	}
+	td := remoteQuote(target.ticketPath(cfg.RemoteDir, key))
+	cmd := boxShell(cfg.Host, "[ -d "+td+" ] || exit 0; cat > "+td+"/.published.md.tmp && mv "+td+"/.published.md.tmp "+td+"/published.md")
+	cmd.Stdin = strings.NewReader(fmt.Sprintf("---\npr: %d\nurl: %s\nhead: %s\npublished_at: %s\n---\n",
+		target.Number, target.URL, strings.TrimSpace(head), time.Now().UTC().Format(time.RFC3339)))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		warn(fmt.Sprintf("%s's PR is open, but its published.md was not written on %s: %v (%s)", key, cfg.Host, err, strings.TrimSpace(string(out))))
+	}
+}
+
+// checkPublishable refuses to open a ticket's PR when the ticket is withdrawn or merged, or when
+// its branch has a PR the operator closed without merging. Closing one is the operator saying
+// no, and reopening it on GitHub is how they take that back.
+func checkPublishable(cfg Config, target Target, branch string) error {
+	td := remoteQuote(target.ticketPath(cfg.RemoteDir, target.Ticket))
+	out, err := boxShell(cfg.Host, "for f in withdrawn merged; do [ -e "+td+"/$f.md ] && echo $f; done; true").Output()
+	if err != nil {
+		return fmt.Errorf("reading %s on %s: %w", target.Ticket, cfg.Host, err)
+	}
+	if state := strings.TrimSpace(string(out)); state != "" {
+		return fmt.Errorf("%w: %s is %s", errNothingToDo, target.Ticket, strings.Fields(state)[0])
+	}
+	var closed []struct {
+		Number      int    `json:"number"`
+		HeadRefName string `json:"headRefName"`
+		MergedAt    string `json:"mergedAt"`
+	}
+	if err := ghJSON(&closed, "pr", "list", "-R", target.Slug(), "--head", branch, "--state", "closed",
+		"--json", "number,headRefName,mergedAt"); err != nil {
+		return fmt.Errorf("asking GitHub for %s's closed PRs: %w", branch, err)
+	}
+	for _, pr := range closed {
+		if pr.HeadRefName == branch && pr.MergedAt == "" {
+			return fmt.Errorf("%w: #%d on %s was closed without merging; reopen it on GitHub to publish again",
+				errNothingToDo, pr.Number, branch)
+		}
+	}
+	return nil
 }

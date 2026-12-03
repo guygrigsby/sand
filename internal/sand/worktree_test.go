@@ -25,7 +25,7 @@ func boxWithTopicWorktree(t *testing.T, dir string) (box, worktree string) {
 		}
 	}
 	ssh := filepath.Join(t.TempDir(), "ssh-login-home")
-	if err := os.WriteFile(ssh, []byte("#!/bin/sh\nshift\ncd \"$HOME\" || exit 1\nexec /bin/sh -c \"$*\"\n"), 0o755); err != nil {
+	if err := os.WriteFile(ssh, []byte("#!/bin/sh\nshift\ncd \"$HOME\" || exit 1\nexec $(command -v zsh || echo /bin/sh) -c \"$*\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("SAND_SSH", ssh)
@@ -70,6 +70,7 @@ func TestPullRunsAgentInTheBranchWorktree(t *testing.T) {
 			if err := c.Execute(); err != nil {
 				t.Fatal(err)
 			}
+			waitForRuns(t, base)
 			if got := strings.TrimSpace(read(t, cwd)); got != worktree {
 				t.Fatalf("agent ran in %q, want %q", got, worktree)
 			}

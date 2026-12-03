@@ -25,10 +25,13 @@ branch without one.
   signed commits stay put and posted replies are recognised. The exit status is a failure if any
   branch failed, so a shortcut does not read as a clean run.
 - **Agents run at once; the rest runs in turn.** Pulls and `pr create` ready every branch first, then
-  start all their agents together, each in its own checkout under its own lock, printing through
-  one terminal with every line prefixed by its branch. Signing stays one branch at a time: every
+  start all their agents together, each in its own checkout under its own lock, and return with
+  one line per branch naming its unit. Signing stays one branch at a time: every
   run writes refs in one Mac repo and goes through one gpg agent and one pinentry, so in parallel
   they would fight over both. Replies go out one at a time for GitHub's rate limits (`betweenPosts`).
+- **A ticket's draft PR opens without asking.** The operator confirmed the ticket at intake, its
+  audit was answered, and a draft asks nobody for review, so `up` signs and opens it with no
+  prompt, `--yes` or not (ADR 0001). Every other box branch with no PR still asks, below.
 - **`--yes` answers only for branches with an open PR.** Those are work the operator is already in
   a loop with. A branch without one is something the box put forward, and the box is where an
   agent with its own git config runs. So `sign` shows its diffstat and asks, and `up` shows the
@@ -189,6 +192,15 @@ opens each as a draft PR. The model and its decisions: `docs/specs/tickets.md`, 
   the worktree, or leave the new `ticket.md` beside the old `withdrawn.md`, a fresh assignment that
   reads as withdrawn. The refusal prints the commands that clear all three, which deletes that
   agent's work.
+- **A merged ticket's worktree and branch are removed, from the Mac.** The box cannot see a merge:
+  it has no `gh`, and a squash leaves nothing in its git. So `cleanMerged` asks GitHub for each
+  live assignment's merged PR, by its branch, and removes the worktree and branch only when the
+  PR's head is the box's branch head and git finds the tree clean, all in one box line under the
+  worktree's lock, so no agent is in it. That line also re-checks that the tree still holds the
+  branch, rather than trusting the listing made a moment before it. Then `merged.md` records the PR, the head and when, and
+  the agent is free. Anything only the box has, uncommitted changes or commits after the PR's
+  head, keeps everything and is reported instead: the operator decides what that work is. A
+  merged key is refused by `new` until its directory is removed, as a withdrawn one is.
 - **A ticket's PR ends with `Fixes <jira_url>/browse/<key>`**, added by `up` when it opens the PR
   rather than by the agent (`docs/config.md`).
 - **A task's key is a bare number**, for one-off work written on the run board with no Jira issue.
@@ -208,6 +220,223 @@ opens each as a draft PR. The model and its decisions: `docs/specs/tickets.md`, 
   `<prefix>/<n>-<title>` still opens from `issue-<n>/`.
 
 - **The prefix is config, and it is required.** It was `guy/`, written into both the branch `new` made and `issueNumberFromBranch`, which is the one thing in here that could not work for a second person: their `sand new` named a branch after somebody else, and then their `sand up` could not find the issue number in a branch they had named themselves. Defaulting it to `$USER` made the same break quieter: one Mac branched as `guygrigsby/...` while the branches were actually `guy/...`, and `up` could not read its own handoff. So `init` asks, `new` refuses an unset prefix, `up` treats no branch as an issue's without one, and one implementation reads and writes it (`branchPrefix`), so the name `new` creates is by construction the name `up` parses.
+
+## Help between agents: `sand box dispatch`
+
+An agent stuck on a question writes `help/<id>/request.md` under its repo's sand directory: from,
+to (an agent's name or a tier) and its ticket, then the question. Then it ends its turn. Every run
+ending starts `sand box dispatch` on the box through the run's ExecStopPost, so the next step needs
+no clock and no Mac. Dispatch takes one lock and moves each request one step, leaving a marker for
+each step, so a second dispatch over the same files does nothing:
+
+1. No `helper.md`: it checks that `from` is the ticket's agent, picks the helper, and starts it.
+   The helper is the named agent, or the first agent of the asked tier other than the requester.
+   It runs in the requester's worktree under that worktree's lock, at its own tier, with only read
+   tools enabled: `--allowedTools=` the read tools, `--disallowedTools=` the editors and the shell, and no
+   bypassed permissions. A request it cannot serve gets a `response.md` saying why, so the
+   requester always hears back.
+2. The helper's run has ended: its last result event becomes `response.md`.
+3. Then it resumes the requester's own session with the answer: `--resume`, the requester's tier,
+   its worktree. `resumed.md` records that run.
+
+- **The operator answers on the run board.** A request `to: operator` starts no helper and waits.
+  The run board lists it, writes the operator's answer to `response.md` through a rename, then
+  runs `~/.sand/bin/sand box dispatch` once, and the requester resumes with the answer as with any
+  helper's. Agents ended turns with a question in prose before this, as APER-124 did, and nobody
+  read it. The skill now tells them to ask the operator instead.
+- **Tool lists go in the one-value form, `--allowedTools=<list>`.** claude's tool flags take
+  every argument after them, so the spaced form read the prompt as one more tool, and every peer
+  review failed three seconds in with "Input must be provided". Helpers had the same argv.
+- **A helper changes nothing.** Otherwise two agents would commit over each other in one tree, which
+  is what the lock exists to stop. A manipulated agent could also ask a stronger one to make its
+  changes. The harness enforces it, not the prompt: `Read`, `Grep`, `Glob` and `LS`, and no shell.
+  A security review found the first version allowed `git diff`, `show`, `log` and `status`, which
+  all take `--output=<file>`, and git runs any diff driver the requester's `.git/config` names.
+- **Agents are not isolated from each other, and nothing here pretends they are.** Every agent,
+  helper, auditor and the dispatcher runs as the box's one user. So an agent can write another's
+  help request or response, or edit its own `ticket.md` and `run.md`, which dispatch reads to find
+  the worktree and the session to resume. Dispatch checks what it can: keys and run ids against
+  their shapes, the requester against the ticket's agent, and each tree's lock by git's own
+  record of the path. Those checks stop mistakes and lazy misuse. Real separation would take a
+  user per agent, and nothing in sand's threat model needs one yet. The boundary that holds is
+  the ring's: no credential on the box, signing and publishing on the Mac.
+- **Retry on the run board redoes one failed step.** The page writes `retry.md`, then starts a
+  dispatch, which sets the failed step's markers aside as `<name>.failed-<run>.md` and takes the
+  step again in the same pass; `retry.md` becomes `retried-<ts>.md` saying what it redid. The
+  table is in `docs/specs/tickets.md`. Guy withdrew four tickets whose only failure was a resume
+  sand broke, because withdrawing was the only button there was, and a withdrawal is final.
+  Nothing retries on its own: each resume reloads the agent's whole session, which costs.
+- **nahid comes when a step fails** (ADR 0007). Dispatch starts it, on Fable with every tool, in
+  the ticket's worktree, once for each failure and at most twice a ticket. It fixes the box and
+  writes `retry.md`, writes up a sand bug in `fix.md` without touching it, or asks the operator.
+  Agents can ask it too, with `to: nahid`.
+- **A step that keeps failing says so.** Its error goes to `dispatch-error.md` in the help or ticket
+  directory, which `up` shows, rather than repeating unseen on every dispatch.
+- **The requester ends its turn rather than waiting.** A headless agent polling for a file burns
+  tokens and holds the worktree's lock, which the helper needs. Resuming the session by the id sand
+  gave it costs nothing while the helper works.
+- **A request that arrives while the requester still runs waits.** The helper cannot take the lock,
+  so the step is left for the dispatch that the requester's own end starts.
+
+## Events: what the box tells the Mac, `sand box events`
+
+The box knows the moment a run ends; the Mac, which alone can push, used to find out when Guy ran
+a command. ADR 0003 has the design. Producers write one JSON file per fact under
+`<remote_dir>/events/`, through a rename: `end.sh` writes `run.ended` for every run, and dispatch
+writes `question.asked` for a question to the operator, once, with `asked.md` beside the request
+to say so. `sand box
+events`, run by the Mac over its own ssh, sends every file as a line, waits on inotify for the
+next, and deletes a file when the Mac answers `ack <id>`, so nothing is lost while the Mac sleeps.
+
+`sand watch` is the Mac's end: one ssh, re-opened with backoff from a second up to five minutes
+when it drops, with keepalives so a dead link is noticed. It installs the box's sand first, so both
+ends speak one version. `sand watch install` makes it a launchd agent that starts at login and
+restarts when it dies, logging to `~/Library/Logs/sand-watch.log`. Per event:
+
+- `question.asked`: the ticket and the agent, so the operator opens the run board, once the box
+  shows the request is there and unanswered.
+- `run.ended`: re-read from the run's `end.md` and `run.md`, and shown only when the run did not
+  finish. Five runs a ticket would make every success noise.
+- `inbox.waiting`: nothing of its own. It starts a sweep, and the sweep takes the upload.
+- `publish.requested`, the run board's Up: see below.
+- `ticket.withdrawn`, written by the run board after `withdrawn.md`: once the box shows the
+  withdrawal, the PR this Mac recorded opening for the ticket (`~/.local/state/sand/opened/`,
+  written when `up` sees it open) is closed with "Withdrawn on the run board.", and `publish.md`
+  says `outcome: closed`. Nothing else: a GLM-5.3 review found the first version closed any open
+  PR on a branch named for the key, in any repo gh could reach, on `withdrawn.md` that any agent
+  can write. A PR the Mac never recorded, as APT-549's #3445, is closed by hand.
+
+It also sweeps for merged tickets (above, under tickets) in the repos the `checkouts` config
+names, never every repo the box has a tickets directory for, since any agent can make one and
+each ticket costs a gh call. It sweeps on connecting, after every event and every 15 minutes, since GitHub cannot reach the Mac and a clock is the only sensor for a merge.
+A minute at least passes between sweeps, so a burst of events costs GitHub one sweep a minute.
+A ticket it had to leave is reported once per watch process.
+
+**From the drop to the draft PR, the operator clicks once** (ADR 0004). The sweep does three things:
+
+1. **It cleans merged tickets** (above).
+2. **It takes uploads.** When a repo in `checkouts` has an upload waiting, the sweep runs `sand new
+   --inbox --dialog`: triage, then one macOS dialog per CSV, naming the repo and the file and
+   listing the tickets and their tiers, Decline the default, and a decline after ten minutes
+   unanswered. Approve assigns them all. It reads only the inboxes of repos in `checkouts`, runs
+   at most every ten minutes, and refuses a CSV of more than 12 tickets, which the dialog cannot
+   show: that goes through `sand new --inbox` in a terminal. A GLM-5.3 review found the first
+   version scanned every inbox on the box, named no repo or file, approved tickets past the
+   twelve it showed, and could be made to ask every minute.
+3. **It publishes.** For each approved, live ticket with a PR description and no `publish.md`,
+   once `checkAudit` passes and GitHub has no open PR for its branch, it runs `sand up --ticket
+   KEY --yes` in the repo's Mac checkout and writes `tickets/<key>/publish.md`: `opened` with the
+   PR, or `failed` with the end of up's output.
+4. **It merges conflicts** (ADR 0005). For an approved ticket whose open PR GitHub calls
+   `CONFLICTING`, it starts a `merge` agent in the worktree, once per PR head (`merge-run.md`).
+   When that run finishes with `origin/<base>` in the branch, it runs `sand sign <branch> --yes
+   --push`, which signs and pushes and posts nothing. A merge that fails is reported once.
+5. **It posts pulls** (ADR 0006). Every `review`, `ci` or `pull` agent the Mac starts is recorded
+   under `~/.local/state/sand/pulls/`. Once its run finishes, the sweep runs `sand up <n> --yes`,
+   which posts the replies, then drops the record. Before this, `up` refused the branch while the
+   agent held its worktree, and the replies waited for a run of up that nothing prompted.
+
+- **The gate is at intake, and it is recorded on the Mac.** Every ticket `sand new` assigns, from
+  the prompt or the dialog, gets a file under `~/.local/state/sand/approved/<owner>/<repo>/<KEY>`.
+  Only those publish on their own. Every agent on the box can write the inbox and the events, so
+  with no gate anywhere an agent's CSV would end as code signed with the operator's key on
+  GitHub. A ticket an agent invents is not in the ledger and never publishes.
+- **What the operator approves is the ticket, not the code.** The audit and the peer review read
+  the code before it publishes, and the PR is a draft. A dialog at publish was tried first: a
+  GLM-5.3 review found Approve did more than it said. On a ticket with an open PR it also posted
+  box-drafted replies, and the title it showed could change before the PR opened.
+- **A withdrawn ticket, or a PR closed by hand, opens nothing.** `up` checks both before signing
+  and again just before `gh pr create`, so the sweep, Up and a hand-run `up` over every branch all
+  obey it. APT-549 got #3444 nine seconds after its withdrawal, from a sweep that had read the box
+  just before, and #3445 five minutes later from `up` over every box branch. A closed, unmerged PR
+  on the branch is the operator saying no; reopening it on GitHub takes that back. The sweep
+  writes `publish.md` with `outcome: closed` and stops asking.
+- **The automatic path only opens PRs.** A branch with an open PR is left to `sand up` by hand,
+  the command that posts replies. The sweep checks GitHub first, and its `up` runs with
+  `--open-only`, which refuses a branch that has a PR by the time `up` looks: a PR opened between
+  the two would otherwise have its replies posted. An `up` that names no PR it opened is a
+  failure, not `opened`.
+- **Up on an approved ticket sets aside any `publish.md`**, so a forged `opened` cannot pin a
+  ticket. The sweep then asks GitHub, which is where an open PR is known.
+- **Events are paced**, a quarter second apart at least: each can cost an ssh or a gh call, and
+  any agent can spool a thousand. A flood waits in the spool.
+- **A publish that failed is not retried on its own.** A missing `jira_url` would otherwise fail
+  every minute. Up on the run board sets the `publish.md` aside, and the next sweep tries again.
+- **Up approves what intake did not.** For a ticket assigned before the ledger, or from another
+  Mac, Up asks in a dialog whether to approve that ticket, by key. Approve records it, and the
+  sweep publishes it. Dialogs are rationed, one per ticket in ten minutes and six an hour, since
+  any agent can write the request. While one is open, watch reads no other events; they wait in
+  the spool.
+
+An event is acked after it is handled, and not when handling fails, so an ssh blip while
+re-reading a run means it comes again on the next connection rather than never.
+
+- **Facts, never commands.** `ParseEvent` is the protocol: four types, identifiers only, each on
+  its pattern, 1 KB at most. The box checks before sending and drops what fails, because nothing
+  would ever ack it; the Mac checks again, because the box is not trusted.
+- **Every agent can write there.** The box has one user, so a forged event is possible, and it is
+  why an event can only make the Mac look: the Mac re-reads the box and GitHub before it acts.
+  A GLM-5.3 review of the first version found what else a forger could do, all now bounded:
+  - A FIFO where a run's `end.md` should be blocked watch's read forever. Each read of the box
+    for an event now has 30 seconds, and fails the event, unacked, rather than stopping watch.
+  - A huge `end.md` was read whole into the Mac's memory. Only the first 4 KB of each is read.
+  - A file whose name was not its id had the Mac's ack delete another event, and was never
+    acked itself. The box drops it.
+  - Forged events could flood notifications and the launchd log, which nothing rotates. Ten
+    notices an hour, then one saying there were more, then the log; and the box's text in the
+    log stops at 10 MB per watch process.
+
+## The checks: GLM-5.3's audit, then an Opus peer review
+
+Every finished branch gets two read-only passes before its PR opens, one after the other: GLM-5.3
+audits it for bugs and security, then an Opus peer reviewer reads it the way a teammate reads a
+PR, for scope, design, naming, tests and anything missing. Each pass's findings resume the
+branch's agent, which fixes or answers them, and the next pass starts only once that answer has
+finished, so the peer review reads the branch the audit changed. Both read the diff the
+dispatcher prepared. The peer reviewer has the helper's read tools and no shell, and both are one
+`branchCheck` table entry in `dispatch.go`. Guy asked for a regular review on top of GLM's. Its
+files are `peer-review-run.md`, `peer-review.md` and `peer-review-resumed.md`, and `up` waits for
+both. No pass asks for `go fix`: run over a whole repo it rewrote files the ticket never touched, and every PR carried a diff nobody asked for.
+
+### The audit
+
+A ticket's branch is finished when its agent writes a PR description. The next dispatch starts an
+audit: `pi` at `audit_model` (GLM-5.3 by default), in the worktree under its lock, reading
+`git diff <base_commit>..HEAD`, told to change nothing. When it ends, its report becomes
+`tickets/<key>/audit.md`, and the agent's own session resumes with the findings to fix with a test
+or to answer. `sand up` opens the ticket's PR only once that run has ended, and until then lists it
+as waiting.
+
+- **The auditor has no shell.** The dispatcher writes the branch's diff and commits to
+  `diff.patch` and `commits.txt` in the audit's run directory. It runs git with external diffs,
+  textconv and fsmonitor off, because the audited agent can set those in its `.git/config`. The
+  auditor gets `read`, `grep`, `find` and `ls`.
+- **The gate checks the runs, not only the markers.** `up` wants an audit run on record for the
+  ticket whose log holds a report, and an ended resume run for it, besides `audit.md` and
+  `audit-resumed.md`. A review showed the audited agent could write those two markers itself and
+  open its PR unaudited. Under one box user the runs can be forged too, so this stops careless
+  forgery, not a determined agent: the operator still reads every PR before it leaves draft.
+- **A report must begin with `AUDIT REPORT`.** `pi` exits 0 when it never reached a model and prints
+  its error as the output. That once read as a finished audit. Without the line, audit.md records
+  `outcome: failed` with the output, the agent is not resumed with an error message as findings,
+  and `up` shows why.
+- **The model id is config.** `pi` resolved the short `zai/glm-5.3` to a provider with no login, and
+  only the full `vercel-ent-zdr/zai/glm-5.3` reached it. Which ids work depends on each person's
+  providers, so it is `audit_model`, which the Mac writes to the box as `<remote_dir>/audit-model`.
+- **A failed resume shuts the gate and is not retried by itself.** `up` wants the resume run to
+  have finished, not just ended: four aperture resumes failed, and the gate read them as answered.
+  It names the run and says to delete `audit-resumed.md` once the cause is fixed. Retrying on its
+  own would reload the agent's whole session on every dispatch, about $9 for one of them.
+- **An assignment with no tier resumes on the model it ran on.** Tickets assigned before the roster
+  have no `tier` in `ticket.md`, and passing an empty `--model` made the API refuse every resume.
+- **Nothing waits for `sand dispatch`.** Runs dispatch when they end. What that misses is work left
+  waiting with no run to end: runs that ended before the box had a dispatcher, or under an older
+  one. So installing or updating the box's sand starts one dispatch, and `up` starts one for a
+  ticket it finds with no audit, then lists it as "started its audit". Five aperture tickets sat
+  unaudited because their runs all ended before the dispatcher existed, and `up` only said they
+  waited.
+- **`sand dispatch` runs one dispatch from the Mac.** Runs dispatch on their own when they end. This
+  is for work that finished before the box had its dispatcher, or a step whose cause was fixed.
 
 ## Creating a PR: `sand pr create`
 
@@ -238,6 +467,10 @@ duplicating comments. `--dry-run` validates and lists the comments but neither c
 nor consumes the draft.
 
 ## The whole Mac side: `sand up [pr]`
+
+For a repo in `push_main`, a box checkout on `main` is one more branch to `up`. Its commits past
+`origin/main` are signed and fast-forwarded, with no PR, no audit and no replies. That is for a
+personal repo that takes no PRs; `docs/signing.md` has why `main` is safe to sign only that way.
 
 One command for everything the Mac owes a review round, in the only order that is safe, each
 step verified before the next runs and printed so a watching human can check it:

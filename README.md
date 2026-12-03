@@ -59,7 +59,8 @@ The script picks the binary for the machine it is on, puts it in `~/.local/bin`,
 prove the download is not a truncated file. `BIN_DIR` moves where it lands and
 `SAND_VERSION=v0.1.0` pins a release. `sand --version` says which one you have.
 
-Nothing gets installed on the box. The skill its agent reads goes over ssh out of this binary,
+Nothing gets installed on the box but sand's own Linux build at `~/.sand/bin/sand`, for its
+dispatcher and its events, which holds no credential. The skill its agent reads goes over ssh out of this binary,
 written by `sand init`, `sand new` and both `pull` commands before they hand the box any work.
 `sand skill install --remote` does it on demand, for a box being set up or before ssh'ing in to
 work by hand.
@@ -93,13 +94,17 @@ Give Jira tickets to agents from the Mac:
     sand new tickets.csv          # every ticket in a Jira CSV export, each to its own agent
     sand new --inbox              # every repo's CSVs uploaded from the run board, from anywhere
     sand new                      # one ticket, typed or pasted at the prompt
+    sand dispatch                 # run the box's dispatcher once: help requests and audits
+    sand watch install            # at login: uploads, draft PRs, merged cleanup, notices
+    sand up --ticket APER-108     # up for one ticket's branch, as the run board's Up does
 
 Before you are asked, a quick Haiku pass proposes each ticket's model (`opus`, `sonnet` or
 `haiku`) with a reason; answer `y <key>=<tier>` to change one. Each ticket gets a worktree on the box at `~/projects/<repo>-worktrees/<key>`, a branch
 `<you>/<key>-<summary>`, a `tickets/<key>/ticket.md` and an agent named after one of the
-creatures of Daevabad (djinn, ifrit, marid). A CSV lists its tickets and asks before
+creatures of Daevabad (marid, ifrit, sobek). A CSV lists its tickets and asks before
 anything starts. Every agent starts at once and keeps going if you close the session. When one finishes
-it writes a PR description, and `sand up` opens it as a draft PR. A key already assigned is
+it writes a PR description, its audit and peer review run, and then, with `sand watch` running,
+its draft PR opens on its own. Without watch, `sand up` opens it. A key already assigned is
 skipped. The CSV needs `Issue key` and `Summary` columns, and reads `Description` when there is one.
 
 The `<you>` is `branch_prefix`, which is required and asked for by `sand init` and `sand config init`. It is how `sand up` finds the ticket for a branch with no PR yet.
@@ -109,14 +114,16 @@ checkout and its worktrees, which is what makes the commands safe to bind to a k
 current branch does not matter. One branch failing does not stop the others; the run ends with a
 line per branch, and a failed one says what to fix before running it again. A number or a PR URL
 works on that PR alone. `--yes` skips the questions only for branches that already have a PR; a
-branch without one shows what would be signed or opened and asks.
+branch without one shows what would be signed or opened and asks. A ticket's draft PR opens without
+asking at all, since you confirmed the ticket at intake and it opens as a draft.
 
     sand status                   # where the work is, on all three machines, and what to run next
     sand issue create             # open the issue an existing box agent drafted
-    sand issue create "brief"     # or have sand start an agent to draft it first
+    sand issue create "brief"     # or start an agent to draft it; then sand issue create opens it
     sand pr create                # an agent per branch without a PR drafts one; opens nothing
     sand pr review                # turn the box agent's findings into a pending review
-    sand comments pull            # threads to the box, agent starts as a unit, its log streams back
+    sand pull                     # threads and failing checks for every PR, one agent per PR on both
+    sand comments pull            # threads to the box, agent starts as a unit; returns at once
     sand comments pull --no-agent # just write the files
     sand ci pull                  # the PR's failing checks and their logs, same trip
     sand up                       # sign, push, open PRs that have drafts, verify, post replies
@@ -227,6 +234,7 @@ which beats the defaults.
 | `harness` | `claude` | agent CLI `pull` starts on the box: `claude` or `pi` |
 | `model` | the harness's own | model to pass it, in that harness's spelling |
 | `branch_prefix` | none, required | what `sand new` puts before `<key>-<summary>` |
+| `push_main` | none | `owner/repo` list whose box `main` `sand up` signs and fast-forwards straight to GitHub, no PR |
 | `jira_url` | none, required by `sand new` | the Jira site, as in `https://<site>.atlassian.net`; a ticket's PR ends with `Fixes <jira_url>/browse/<key>` |
 
 `host` and `branch_prefix` have no defaults: one names one specific machine on your own network, and the other names your branches. If ssh refuses your Mac's local username, put the login user in the Mac's `~/.ssh/config` or in the host itself: `sand config set host ubuntu@<box>`.

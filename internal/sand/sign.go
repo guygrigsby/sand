@@ -51,6 +51,15 @@ type SignOpts struct {
 	// AllowOtherAuthors signs commits whose author or committer is not this machine's git
 	// identity. Off by default: see checkSigningIdentity.
 	AllowOtherAuthors bool
+
+	// MergeOf holds an unattended sign of a conflict merge to its shape: the tip must be one merge
+	// commit whose first parent is this PR head and whose second holds the remote's base. Empty
+	// for every sign a person runs.
+	MergeOf string
+
+	// Main allows the branch to be the base itself, for a repo the operator listed in push_main.
+	// Only its commits not yet on the remote are signed, and the push is a fast forward.
+	Main bool
 }
 
 // SignResult is what a run did. `up` reports it step by step, and a caller can tell an
@@ -96,7 +105,9 @@ func Sign(o SignOpts) (SignResult, error) {
 			return res, fmt.Errorf("detached HEAD: name the branch to sign")
 		}
 	}
-	if protectedBranches[branch] || strings.HasPrefix(branch, "release/") {
+	// The base is the one protected branch that may be signed, and only when the operator opted
+	// the repo in: what gets rewritten is then the commits past the remote, which nobody has.
+	if (protectedBranches[branch] || strings.HasPrefix(branch, "release/")) && !(o.Main && branch == o.Base) {
 		return res, fmt.Errorf("refusing to rewrite protected branch %s", branch)
 	}
 	if err := checkInProgress(gitDir); err != nil {
@@ -138,6 +149,11 @@ func Sign(o SignOpts) (SignResult, error) {
 	}
 	res.Head = head
 	imported := head // what the box had when this run started, for alignBox
+	if o.MergeOf != "" {
+		if err := checkMergeOf(g, head, o.MergeOf, base); err != nil {
+			return res, err
+		}
+	}
 	// Pin the lease before signing. A background fetch must not authorize replacing
 	// commits that appeared while the operator was reviewing or signing this head.
 	remoteBefore, err := pinRemoteBranch(g, o, branch)
@@ -172,17 +188,19 @@ func Sign(o SignOpts) (SignResult, error) {
 	if len(clean) > 0 {
 		fmt.Fprintf(o.Out, "%d already signed, keeping their hashes (%s)\n", len(clean), shortList(clean, 5))
 	}
-	fmt.Fprintf(o.Out, "Commit topology, including merges, will be preserved.\n\n")
-	if err := g.run("log", "--graph", "--format=%h  %G?  %s", head, "--not", base); err != nil {
-		return res, err
-	}
-
 	// A signature is a statement about content, and until now the operator was shown hashes
 	// and subject lines: the summary of work an agent did on another machine, not the work.
-	// The diffstat is the cheapest thing that answers "what am I putting my name on".
-	fmt.Fprintf(o.Out, "\nWhat the signature attests to, %s..%s:\n", base, short(head))
-	if err := g.run("diff", "--stat", base+"..HEAD"); err != nil {
-		return res, fmt.Errorf("showing the branch diffstat: %w", err)
+	// The diffstat is the cheapest thing that answers "what am I putting my name on". Shown when
+	// the operator is about to be asked; under --yes nobody is reading it.
+	if !o.Yes {
+		fmt.Fprintf(o.Out, "Commit topology, including merges, will be preserved.\n\n")
+		if err := g.show("log", "--graph", "--format=%h  %G?  %s", head, "--not", base); err != nil {
+			return res, err
+		}
+		fmt.Fprintf(o.Out, "\nWhat the signature attests to, %s..%s:\n", base, short(head))
+		if err := g.show("diff", "--stat", base+"..HEAD"); err != nil {
+			return res, fmt.Errorf("showing the branch diffstat: %w", err)
+		}
 	}
 
 	// Before the recovery branch and before the prompt: a refusal is not something to make
@@ -274,7 +292,7 @@ func Sign(o SignOpts) (SignResult, error) {
 	if len(unsigned) > 0 {
 		fmt.Fprintf(o.Out, "%d commit(s) still have no signature:\n", len(unsigned))
 		for _, c := range unsigned {
-			_ = g.run("show", "-s", "--format=  %h %s", c)
+			_ = g.show("show", "-s", "--format=  %h %s", c)
 		}
 		return res, fmt.Errorf("nothing was pushed; %s", restore)
 	}
@@ -301,10 +319,7 @@ func Sign(o SignOpts) (SignResult, error) {
 		fmt.Fprintf(o.Out, ", and the %d already-signed one(s) still have their hashes", len(clean))
 	}
 	fmt.Fprintln(o.Out, ".")
-	if err := g.run("log", "--graph", "--format=%h  status=%G?  signer=%GS  %s", branch, "--not", base); err != nil {
-		return res, err
-	}
-	fmt.Fprintf(o.Out, "\nRecovery branch retained as: %s\n", backup)
+	fmt.Fprintf(o.Out, "Recovery branch retained as: %s\n", backup)
 
 	return res, publish(g, o, answers, &res, branch, imported, head, remoteBefore)
 }
@@ -338,14 +353,28 @@ func publish(g gitCmd, o SignOpts, answers *bufio.Reader, res *SignResult, branc
 			return nil
 		case exec.Command("git", "merge-base", "--is-ancestor", remoteBefore, head).Run() != nil &&
 			exec.Command("git", "merge-base", "--is-ancestor", remoteBefore, imported).Run() != nil:
+			if o.Main && branch == o.Base {
+				return fmt.Errorf("refusing to push %s: %s moved to %s, which the box's %s does not contain. "+
+					"Merge it on the box, then run this again; %s is never forced", branch, ref, short(remoteBefore), branch, branch)
+			}
 			return fmt.Errorf("refusing to push: %s at %s holds commits absent from both the imported and signed branch; nothing was pushed\n  git log --oneline %s --not %s",
 				ref, short(remoteBefore), ref, branch)
 		}
 	}
 
+	main := o.Main && branch == o.Base
 	push := o.Push
 	if !push {
-		push = confirm(answers, o.Out, fmt.Sprintf("Push %s to %s with --force-with-lease?", branch, o.Remote))
+		how := "with --force-with-lease"
+		if main {
+			how = "(fast forward only)"
+		}
+		push = confirm(answers, o.Out, fmt.Sprintf("Push %s to %s %s?", branch, o.Remote, how))
+	}
+	if !push && main {
+		// Never a force for main: a lease read from a stale tracking ref could rewind it.
+		fmt.Fprintf(o.Out, "Not pushed. When ready, `sand up` or `sand sign %s --push`, or by hand:\n  git push %s %s\n", branch, o.Remote, branch)
+		return nil
 	}
 	if !push {
 		fmt.Fprintf(o.Out, "Not pushed. When ready:\n  git push --force-with-lease %s %s\n", o.Remote, branch)
@@ -353,6 +382,20 @@ func publish(g gitCmd, o SignOpts, answers *bufio.Reader, res *SignResult, branc
 			fmt.Fprintf(o.Out, "  git push --no-verify --force-with-lease %s %s   # and the box, or it keeps building on %s\n",
 				o.Box, branch, short(imported))
 		}
+		return nil
+	}
+	if main {
+		// A fast forward or nothing: the base is never forced. git refuses a push that is not one,
+		// and the check here says why before it tries.
+		if remoteBefore != "" && exec.Command("git", "merge-base", "--is-ancestor", remoteBefore, head).Run() != nil {
+			return fmt.Errorf("refusing to push %s: %s moved to %s, which the signed head does not contain. "+
+				"Merge it on the box, then run this again", branch, ref, short(remoteBefore))
+		}
+		if err := g.run("push", o.Remote, head+":refs/heads/"+branch); err != nil {
+			return err
+		}
+		res.Pushed = true
+		res.BoxAligned = alignBox(g, o, branch, imported, head)
 		return nil
 	}
 	lease := "--force-with-lease=refs/heads/" + branch + ":" + remoteBefore
@@ -682,7 +725,7 @@ func checkBoxCanReceive(o SignOpts) error {
 		return nil
 	}
 	where := o.BoxHost + ":" + o.BoxDir
-	out, err := exec.Command(sshBin(), o.BoxHost, fmt.Sprintf(boxReceiveProbe, remoteQuote(o.BoxDir))).Output()
+	out, err := remoteSh(o.BoxHost, fmt.Sprintf(boxReceiveProbe, remoteQuote(o.BoxDir))).Output()
 	if err != nil {
 		fmt.Fprintf(o.Out, "\nCould not ask %s whether it can take the rewrite: %v\n", where, err)
 		return nil
@@ -721,7 +764,7 @@ func checkBoxCanReceive(o SignOpts) error {
 		return nil
 	}
 	set := fmt.Sprintf("cd %s && git config receive.denyCurrentBranch updateInstead", remoteQuote(o.BoxDir))
-	if err := exec.Command(sshBin(), o.BoxHost, set).Run(); err != nil {
+	if err := remoteSh(o.BoxHost, set).Run(); err != nil {
 		return fmt.Errorf("%s has receive.denyCurrentBranch=%s, which refuses the push that hands the signed "+
 			"branch back, and setting it here failed: %w\n  %s", where, deny, err, fix)
 	}
@@ -1107,10 +1150,21 @@ func (g gitCmd) capture(args ...string) (string, error) {
 	return strings.TrimSpace(string(b)), nil
 }
 
+// run is a git operation: fetch, switch, push, a rewrite. What git prints for one is git's
+// narration, not news, so it is kept and shown only when the operation fails, as the error's last
+// lines. sand says in its own words what happened.
 func (g gitCmd) run(args ...string) error {
-	// These commands write into sand's output stream. Letting Git start a pager for a
-	// large log or diffstat can close that stream early and abort signing with SIGPIPE.
-	// sand owns the prompt that follows the output, so print it directly instead.
+	out, err := exec.Command("git", append([]string{"--no-pager"}, args...)...).CombinedOutput()
+	if err != nil {
+		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		return fmt.Errorf("git %s: %w\n%s", strings.Join(args, " "), err, indent(strings.Join(lines[max(0, len(lines)-8):], "\n"), "  "))
+	}
+	return nil
+}
+
+// show prints what git says about the work, a commit list or a diffstat, for the operator to read
+// before answering a prompt. No pager: one could close sand's output early and abort signing.
+func (g gitCmd) show(args ...string) error {
 	return g.stream(exec.Command("git", append([]string{"--no-pager"}, args...)...))
 }
 
@@ -1290,4 +1344,24 @@ func hasSignature(raw string) bool {
 		}
 	}
 	return false
+}
+
+// checkMergeOf refuses a tip that is not exactly one merge of base into the PR head prHead. The
+// box writes every file that said a merge happened, so the commits themselves are what is
+// checked, on the Mac, against the Mac's own fetch of the remote (ADR 0005).
+func checkMergeOf(g gitCmd, head, prHead, base string) error {
+	parents, err := g.capture("rev-list", "--parents", "-n", "1", head)
+	if err != nil {
+		return err
+	}
+	f := strings.Fields(parents)
+	refuse := fmt.Errorf("refusing to sign: %s is not one merge of %s into the PR head %s, which is all an unattended merge may push",
+		short(head), base, short(prHead))
+	if len(f) != 3 || f[1] != prHead {
+		return refuse
+	}
+	if exec.Command("git", "merge-base", "--is-ancestor", base, f[2]).Run() != nil {
+		return refuse
+	}
+	return nil
 }

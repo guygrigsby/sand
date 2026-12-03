@@ -29,14 +29,21 @@ and says to have the agent review the branch first.
 - `sand comments push [pr]`: reads those files back, posts each non-empty `## reply` as a
   threaded reply to the review comment it answers, marks it `status: sent`.
 
-`pull` then starts an agent on the box on what it just wrote, over one held-open ssh, in the
-repo checkout (`~/projects/<repo>`, or `--repo-dir`), and streams its output back. The files are
-useless until something reads them and making a human ssh in to type the same prompt is the step
-that gets skipped, so this is the default rather than a flag. Nothing pending means no agent.
-`--no-agent` skips it, `--agent '<cmd>'` replaces the command for one run. Claude Code's
-`stream-json` is decoded into progress lines and anything else is passed through as is, so
-another harness still reports. Whatever happens, the threads are read back afterwards and
-printed as answered or left: an agent that died halfway is the case that matters.
+`pull` then starts an agent on the box on what it just wrote, in the repo checkout
+(`~/projects/<repo>`, or `--repo-dir`), and returns: it prints the unit and the log's path, and
+waits for nothing. The files are useless until something reads them and making a human ssh in
+to type the same prompt is the step that gets skipped, so this is the default rather than a
+flag. Nothing pending means no agent. `--no-agent` skips it, `--agent '<cmd>'` replaces the
+command for one run.
+
+- **No Mac command waits for an agent.** `pull` used to stream the agent's log and read the
+  threads back when it ended, which held the operator's terminal, and a Rex shortcut with it,
+  for as long as the agent worked. Now every command that starts agents (`new`, `pull`,
+  `comments pull`, `ci pull`, `pr create`, `issue create "<brief>"`) starts their units and
+  returns. What it printed afterwards is on the run board, a failed run is a `sand watch`
+  notification, and `sand status` counts the drafted replies. `issue create "<brief>"` cannot
+  publish in the same command any more: it starts the drafting agent, and `sand issue create`
+  opens the draft once it is written.
 
 The prompt names only the PR, the directory and the counts, and points at the skill for
 everything else. Two copies of the rules is two versions of the rules.
@@ -74,14 +81,13 @@ files are in their own `pr-<n>/`, and a branch is in one worktree, so the per-tr
 covers the same drafts the shared one did. Every branch with no linked worktree resolves to the
 primary checkout, and they still share its one lock. `flock -n` is
 silent on failure, so `run.sh` uses exit codes (111 taken, 112 no checkout, 113 no flock,
-114 no harness, 115 no systemd user manager) and `RunAgent` turns them into the message.
+114 no harness, 115 no systemd user manager) and `runError` turns them into the message.
 
 **Runs are units, not ssh sessions.** The agent used to live inside the ssh command the Mac held
 open, so Ctrl-C, a closed Rex session or a dropped connection killed it mid-edit. That stopped
 mattering little once several agents run at once from one shortcut and the work takes an hour.
 `run.sh start` checks the checkout, flock, the harness and the lock, then hands the harness to
-`systemd-run --user` and returns. `run.sh follow` streams the run's log until the unit is gone.
-The script travels on stdin with every call, so the box has nothing installed and nothing to go
+`systemd-run --user` and returns. Nothing follows the run after that. The script travels on stdin with every call, so the box has nothing installed and nothing to go
 stale, the same reason the skill comes from the Mac's binary.
 
 - **Each run has a directory**, `<remote_dir>/<owner>/<repo>/runs/<id>/`: `run.md` (kind,
@@ -91,14 +97,9 @@ stale, the same reason the skill comes from the Mac's binary.
   `end.md`, because the agent can end long after the ssh that started it is gone.
 - **The outcome is finished, failed, stopped or lost.** `systemctl stop` is told apart from a
   crash by systemd's own variables (`EXIT_CODE=killed`, `EXIT_STATUS=TERM`, `SERVICE_RESULT=success`).
-  A unit gone with no end recorded is lost, which is a reboot. `follow` exits with the harness's
-  status, or 120, 121 and 122 for stopped, lost and killed, and 123 when the watching stopped
-  and the unit is still going.
-- **`follow` records an end only when systemd says the unit is gone.** A closed ssh used to kill
-  `follow`'s tail and leave the script to write `outcome: lost` for agents that were still
-  working, which is what one Ctrl-C did to three agents at once. Now a tail that stops with no
-  end recorded asks systemd first. An active unit gets exit 123 and nothing on disk, and only an
-  inactive one with no end after a short wait is lost.
+  A unit gone with no end recorded is lost, which is a reboot. `run.sh follow` used to write
+  `lost` for one, and it is gone with following: the run board derives lost from systemd, and
+  nothing in sand writes it now.
 - **A ticket's run carries its key in systemd**, `Environment=SAND_TICKET=<key>`, set when the unit
   is created, and read with `systemctl --user show -p Environment`. The run board finds an
   assignment's running units this way to stop them on a withdrawal. `run.md` says the same thing,
@@ -106,8 +107,6 @@ stale, the same reason the skill comes from the Mac's binary.
   systemd's. `run.sh` checks the key's shape too, because systemd splits that value on spaces.
 - **sand gives the harness its session id** (`--session-id`, both harnesses take one), so a run can
   be resumed by what `run.md` says, whatever the harness printed. An `--agent` command has none.
-- **`follow` waits on the run's end, not the agent's exit.** A tail that stopped when the agent
-  exited could miss its last lines, which land just before.
 - **The unit's environment is the user manager's plus `PATH`.** The ssh command used to get
   whatever zsh sourced from `~/.zshenv`. A variable a harness needs goes in
   `~/.config/environment.d/*.conf` on the box.
@@ -137,6 +136,11 @@ snapshot used to replace unrelated CI notes written while replies were being pos
   binary somewhere `~/.zshenv` exports, link it into `~/.local/bin`, or point `harness` at one
   that is installed. Guessing more paths (a node version directory, a pyenv shim) is guessing at
   another machine's install, which is what the message is for.
+
+`sand pull` is `comments pull` and `ci pull` in one. It writes a PR's threads and its failing
+checks, then starts one agent whose prompt covers both. Run separately, the second pull's agent
+found the checkout locked by the first's, so taking a whole review round from one shortcut needed
+the two in one prompt.
 
 With no PR named, pull and push work on every box branch with an open PR (`docs/workflow.md`);
 pulls start all their agents at once. A number or a PR URL works on that PR alone.

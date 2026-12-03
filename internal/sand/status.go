@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -174,7 +173,7 @@ func boxStatus(o StatusOpts) boxState {
 	dir := cmp.Or(o.RepoDir, checkoutDir(o.Target))
 	lock := remoteQuote(cmp.Or(o.Lock, agentLock(o.Cfg.RemoteDir, o.Target.Repo)))
 	probe := fmt.Sprintf(boxProbe, remoteQuote(dir), lock, lock)
-	out, err := exec.Command(sshBin(), o.Cfg.Host, probe).Output()
+	out, err := remoteSh(o.Cfg.Host, probe).Output()
 	if err != nil {
 		s.Err = fmt.Errorf("ssh %s: %w", o.Cfg.Host, err)
 		return s

@@ -8,13 +8,18 @@
 | Ticket key | The Jira key, `PLAT-123`, or a bare number for a one-off task from the run board, `10000`. Names the ticket's directory and its branch. | Sand |
 | Task | A ticket with no Jira issue, written on the run board and keyed by a number from its counter. Its branch is `<prefix>/task-<n>-<summary>`, and its PR has no Fixes line. | Sand |
 | Assignment | One ticket that one agent works, in one worktree on one branch, until it is withdrawn. | Sand |
-| Agent | A named worker from the roster, a creature of Daevabad (`marid`, `djinn`, `rukh`), bound to one tier. It outlives its assignments. The name is how the operator, the orchestrator and other agents address it. | Sand |
-| Roster | The twelve agents, four per tier. A fixed list in sand. | Sand |
+| Agent | A named worker from the roster, a creature of Daevabad (`marid`, `sobek`, `rukh`), bound to one tier. It outlives its assignments. The name is how the operator, the orchestrator and other agents address it. | Sand |
+| Roster | The twelve agents, four per tier. A fixed list in sand. No agent is called djinn: in Daevabad every marid, ifrit and daeva is a djinn, so the name read as a category, and the river marid sobek took its place. | Sand |
 | Tier | The Claude model an agent runs: `opus`, `sonnet` or `haiku`, each an alias for that model's latest release. | Sand |
 | Triage | The Haiku pass at intake that proposes a ticket's tier, with a one-line reason. | Sand |
 | Help request | One agent's question to another agent, or to a tier, as `help/<id>/request.md`. | Sand |
 | Helper | The agent answering a help request, read-only, in the requester's worktree. | Sand |
-| Audit | The GLM-5.3 pass over a finished branch, written to `tickets/<key>/audit.md`. | Sand |
+| Audit | The GLM-5.3 pass over a finished branch for bugs and security, written to `tickets/<key>/audit.md`. | Sand |
+| Peer review | The Opus pass over a finished branch after its audit is answered, the way a teammate reads a PR, written to `tickets/<key>/peer-review.md`. | Sand |
+| Branch check | An audit or a peer review: a read-only pass whose findings the branch's agent answers before the PR opens. | Sand |
+| Fixer | nahid, the one agent outside the roster's tiers, on Fable: started by dispatch when a ticket's step fails, or asked by an agent with `to: nahid`. It fixes the box and retries; it never edits a ticket's code. | Sand |
+| Approval | The operator's yes to a ticket running to its draft PR, given at intake or from Up, recorded on the Mac under `~/.local/state/sand/approved/`. Only approved tickets publish on their own. | Sand |
+| Event | A fact the box tells the Mac (`run.ended`, `question.asked`, `inbox.waiting`, `publish.requested`, `ticket.withdrawn`), spooled under `events/` until the Mac acks it. Never a command. | Sand |
 | Run | One harness process the box supervises for an assignment: the first work, a review round, a CI round or a description. | Sand |
 | Run end | The fact that a run stopped, and how: finished, failed, stopped or lost. | Sand |
 | Harness | The agent CLI a run starts: `claude` or `pi`. | Sand |

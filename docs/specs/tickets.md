@@ -69,8 +69,10 @@ withdrawal (see States).
 - `Publish` happens once. Later runs push to the published branch through `sand up`.
 - `branch` and `worktree` never change.
 
-Box-wide rules, outside any one assignment: one assignment per ticket key, and one assignment
-per agent name, among assignments not withdrawn. The Mac checks both before it creates one.
+Box-wide rules, outside any one assignment: one assignment per ticket key among assignments not
+withdrawn, and one assignment per agent name among assignments not merged. A withdrawn one keeps
+its name because it stays on the run board and can be reinstated: freeing it put two djinns on
+the board, APER-124 withdrawn and APT-549 live. The Mac checks both before it creates one.
 
 ### States
 
@@ -242,7 +244,8 @@ writes it at the end of a `work` or `description` run.
 ## Publication
 
 Value object, owned by `Assignment`, stored as `published.md`. Exists exactly when the Mac
-opened the PR.
+has seen the PR open: `up` writes it once a ticket's PR is open and verified, whether it just
+opened it or found it open, so a PR opened before this was written gets one on its next `up`.
 
 ### Fields
 
@@ -264,6 +267,56 @@ ended the assignment.
 |---|---|---|
 | `reason` | string | The operator's words. Not empty |
 | `withdrawnAt` | Timestamp | |
+
+A withdrawal is final until the operator reinstates the assignment, a separate act from Retry.
+The run board's Reinstate sets `withdrawn.md` aside as `withdrawn.reinstated-<yyyymmdd-hhmmss>.md`,
+through a link and a remove so nothing is overwritten, then starts one dispatch. Sand reads only
+the name `withdrawn.md`, so a set-aside one is history, not state. The assignment then carries on
+from the steps its markers say are left.
+
+## RetryRequest
+
+Value object, stored as `retry.md` in a ticket's directory or a help request's directory. Exists
+exactly when the operator asked for a failed step to run again and no dispatch has taken it yet.
+The run board writes it, then starts one dispatch. A withdrawal ends an assignment for good, and
+Guy withdrew four whose only failure was a resume that sand broke, intending to start them over.
+
+### Fields
+
+| Field | Type | Meaning |
+|---|---|---|
+| `requestedAt` | Timestamp | When the operator pressed Retry |
+| `by` | string | `operator` |
+
+### Behaviors
+
+The dispatcher, not the page, works out what to redo, so the reset lives in one place. For a
+ticket, in order, it redoes the first step that applies:
+
+| Failed step | Evidence | What dispatch does |
+|---|---|---|
+| Stuck | `dispatch-error.md` | Removes it and takes the step it names again |
+| A check, the audit then the peer review | `<check>.md` with `outcome: failed` | Sets `<check>-run.md` and `<check>.md` aside, and runs the check again |
+| The answer to a check | `<check>-resumed.md` naming a run that did not finish | Sets it aside, and resumes the agent with the findings again |
+| Work | The ticket's newest work or resume run ended `failed` or `lost`, with no PR description | Resumes the agent's session: "your last run ended <outcome>; carry on with the ticket" |
+
+For a help request, the failed step is a stuck dispatch or its requester's resume, and dispatch
+sets that marker aside and takes the step again. A helper run that failed is not one: its
+failure is already the answer the requester resumed with.
+
+"Sets aside" renames a marker to `<name>.failed-<run>.md`, so the record of what failed stays
+beside it. When dispatch has taken the step, `retry.md` becomes `retried-<yyyymmdd-hhmmss>.md`.
+A `retry.md` with nothing failed to redo becomes `retried-…` too, with `outcome: nothing to retry`.
+
+### Invariants
+
+- A retry redoes one failed step, never a step that is running or finished. A running unit's
+  lock refuses it anyway.
+- A withdrawn ticket is not retried: withdrawing is the operator saying stop. Reinstate, below
+  under Withdrawal, is how an operator takes that back.
+- A retry is the operator's or nahid's (ADR 0007): dispatch itself never retries on its own,
+  because each resume reloads the agent's whole session. nahid writes `retry.md` with
+  `by: nahid` after fixing what made the step fail, and comes at most twice a ticket.
 
 ## Everything at once
 
@@ -374,6 +427,7 @@ A CSV the operator declines moves to `inbox/rejected/F`, with `declined by the o
 `F.error`.
 
 ## Open, not assumed
+
 
 - What should withdrawal do to the worktree and the branch? Today both stay, since they may hold
   work worth keeping. So `sand new` refuses a withdrawn key and prints the three commands that
