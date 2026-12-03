@@ -643,12 +643,18 @@ func checkAudit(cfg Config, target Target) error {
 		`grep -qx "kind: $n" ` + runs + `/"$a"/run.md && grep -qxF ` + ticket + ` ` + runs + `/"$a"/run.md && ` +
 		`grep -qF "$h" ` + runs + `/"$a"/log || { echo "forged $n"; return 1; }; ` +
 		`r=$(fm run "$n-resumed.md" 2>/dev/null); ` +
-		`case $r in "") echo "answering $n"; return 1 ;; none) return 0 ;; ` + id + `) ;; *) echo "forged $n"; return 1 ;; esac; ` +
+		`case $r in "") echo "answering $n"; return 1 ;; none) [ "$adopted" = 1 ] && { echo "unanswered $n"; return 1; }; return 0 ;; ` + id + `) ;; *) echo "forged $n"; return 1 ;; esac; ` +
 		`grep -q '^kind: resume$' ` + runs + `/"$r"/run.md && grep -qxF ` + ticket + ` ` + runs + `/"$r"/run.md || { echo "forged $n"; return 1; }; ` +
 		`[ -e ` + runs + `/"$r"/end.md ] || { echo "answering $n"; return 1; }; ` +
 		`o=$(fm outcome ` + runs + `/"$r"/end.md); [ "$o" = finished ] || { echo "resume-failed $n $o $r"; return 1; }; return 0; }; `
 	var remote strings.Builder
-	remote.WriteString("cd " + remoteQuote(dir) + " 2>/dev/null || exit 0; " +
+	// A ticket the Mac adopted has a fresh agent for its findings, so "run: none" is not its answer,
+	// whatever its box-written ticket.md says it is.
+	adopted := "0"
+	if adoptedKey(target.Slug(), target.Ticket) {
+		adopted = "1"
+	}
+	remote.WriteString("adopted=" + adopted + "; cd " + remoteQuote(dir) + " 2>/dev/null || exit 0; " +
 		`if [ -e dispatch-error.md ]; then echo error; cat dispatch-error.md; exit 0; fi; ` +
 		`fm() { sed -n "2,/^---$/s/^$1: //p" "$2"; }; ` + check)
 	for _, c := range branchChecks {
@@ -684,6 +690,10 @@ func checkAudit(cfg Config, target Target) error {
 			target.Ticket, label, cfg.Host, dir)
 	case "answering":
 		return fmt.Errorf("%w: its agent is still answering its %s", errNothingToDo, label)
+	case "unanswered":
+		return fmt.Errorf("%s's %s findings were never answered: its marker says no agent was resumed, which an "+
+			"adopted ticket never says unless its ticket.md was edited. Check ticket.md's source and worktree, "+
+			"delete the -resumed.md in %s:%s, then `sand dispatch`", target.Ticket, label, cfg.Host, dir)
 	case "resume-failed":
 		if len(f) == 4 {
 			return fmt.Errorf("%s's agent did not answer its %s: its resume run %s ended %s (log: %s:%s/%s/log). "+

@@ -79,3 +79,36 @@ func TestFindingsWithNoSessionGetAFreshAgent(t *testing.T) {
 		t.Errorf("the findings did not go to a fresh agent:\n%s", got)
 	}
 }
+
+// The adoption is filed under a name made safe for a file, and two branches can share that name:
+// guy/foo and guy-foo. One yes adopts one branch, so the record holds the branch it was for.
+func TestAnAdoptionCoversOnlyItsOwnBranch(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if err := recordAdoption("o/r", "guy/foo", "10001"); err != nil {
+		t.Fatal(err)
+	}
+	if key, ok := branchTicket(Config{BranchPrefix: "kim"}, "o/r", "guy/foo"); !ok || key != "10001" {
+		t.Errorf("the adopted branch: %q %v", key, ok)
+	}
+	if key, ok := branchTicket(Config{BranchPrefix: "kim"}, "o/r", "guy-foo"); ok {
+		t.Errorf("guy-foo took guy/foo's adoption as %q", key)
+	}
+}
+
+// An adopted ticket's findings must have been answered by a run: the box writes ticket.md, so an
+// agent that edits its own to source: local, or blanks its worktree, gets "run: none" from
+// dispatch. For a ticket the Mac adopted, the gate does not take that as answered.
+func TestTheGateWantsARunAnsweringAnAdoptedTicket(t *testing.T) {
+	base, _ := harness(t)
+	auditDone(t, base, "10007")
+	os.WriteFile(filepath.Join(base, "o", "r", "tickets", "10007", "peer-review-resumed.md"), []byte("---\nrun: none\nwhy: no session to resume\n---\n"), 0o644)
+	cfg, _ := Resolve(flagHost, flagRemoteDir)
+	target := Target{Owner: "o", Repo: "r", Ticket: "10007"}
+	if err := checkAudit(cfg, target); err != nil {
+		t.Fatalf("a ticket nobody adopted still takes run: none: %v", err)
+	}
+	recordAdoption("o/r", "made-by-hand", "10007")
+	if err := checkAudit(cfg, target); err == nil {
+		t.Error("an adopted ticket's findings passed the gate with nobody answering them")
+	}
+}

@@ -181,9 +181,8 @@ func TestUpHandsADirtyBoxTreeToNahid(t *testing.T) {
 // while anyone works there: a process inside the tree, an interactive session included, holds no
 // lock, and stashing its edits mid-change would break its work.
 func TestDispatchStartsNahidOnAFixRequestOnlyWhenTheTreeIsIdle(t *testing.T) {
-	base, worktree, calls := dispatchBox(t)
-	gitBox(t, worktree)
-	mustRun(t, worktree, "git", "switch", "--quiet", "-c", "topic")
+	base, _, calls := dispatchBox(t)
+	worktree := reposTree(t)
 	req := filepath.Join(base, "o", "r", "fixes", "20261202-100000-aaaaaa")
 	os.MkdirAll(req, 0o755)
 	os.WriteFile(filepath.Join(req, "request.md"), []byte("---\nbranch: topic\nworktree: "+worktree+"\nproblem: dirty\n---\n\nrefusing to sign: 3 uncommitted tracked file(s)\n"), 0o644)
@@ -212,9 +211,8 @@ func TestDispatchStartsNahidOnAFixRequestOnlyWhenTheTreeIsIdle(t *testing.T) {
 // A tree whose tracked changes are minutes old is in use even with no process inside it: an
 // editor or a session can work on it from anywhere. Stashing that would break the work.
 func TestAFreshEditKeepsNahidAway(t *testing.T) {
-	base, worktree, calls := dispatchBox(t)
-	gitBox(t, worktree)
-	mustRun(t, worktree, "git", "switch", "--quiet", "-c", "topic")
+	base, _, calls := dispatchBox(t)
+	worktree := reposTree(t)
 	os.WriteFile(filepath.Join(worktree, "a.txt"), []byte("mid-edit\n"), 0o644) // modified just now
 	req := filepath.Join(base, "o", "r", "fixes", "20261202-100000-bbbbbb")
 	os.MkdirAll(req, 0o755)
@@ -226,16 +224,15 @@ func TestAFreshEditKeepsNahidAway(t *testing.T) {
 	_ = calls
 }
 
-// Any agent can write a fix request, so a tree gets two nahid runs a day at most, counted from the
-// runs: forged requests cannot buy a stream of Fable runs.
+// Any agent can write a fix request, so a repo gets two of nahid's runs for them a day, counted from
+// the runs across all its trees: spreading forged requests over trees cannot buy a stream of runs.
 func TestFixRequestsAreCappedPerTree(t *testing.T) {
-	base, worktree, calls := dispatchBox(t)
-	gitBox(t, worktree)
-	mustRun(t, worktree, "git", "switch", "--quiet", "-c", "topic")
+	base, _, calls := dispatchBox(t)
+	worktree := reposTree(t)
 	for _, id := range []string{"20261202-090000-111111", "20261202-091000-222222"} {
 		d := filepath.Join(base, "o", "r", "runs", id)
 		os.MkdirAll(d, 0o755)
-		os.WriteFile(filepath.Join(d, "run.md"), []byte("---\nkind: fix\ncheckout: "+worktree+"\nstarted_at: \""+time.Now().UTC().Format(time.RFC3339)+"\"\n---\n"), 0o644)
+		os.WriteFile(filepath.Join(d, "run.md"), []byte("---\nkind: fix\ncheckout: /some/other/tree\nstarted_at: \""+time.Now().UTC().Format(time.RFC3339)+"\"\n---\n"), 0o644)
 		os.WriteFile(filepath.Join(d, "end.md"), []byte("---\noutcome: finished\n---\n"), 0o644)
 	}
 	req := filepath.Join(base, "o", "r", "fixes", "20261202-100000-cccccc")
@@ -246,4 +243,32 @@ func TestFixRequestsAreCappedPerTree(t *testing.T) {
 		t.Errorf("nahid came a third time to one tree in a day: %q", got)
 	}
 	_ = calls
+}
+
+// A fix request names its tree, and any agent can write one, so nahid goes only to a tree the
+// repo's own box checkout lists as one of its worktrees: never the sand checkout, never another
+// repo's, never a directory that merely has the branch out.
+func TestAFixRequestReachesOnlyTheReposOwnTrees(t *testing.T) {
+	base, worktree, _ := dispatchBox(t)
+	gitBox(t, worktree) // a checkout of its own, not one of o/r's worktrees
+	mustRun(t, worktree, "git", "switch", "--quiet", "-c", "topic")
+	req := filepath.Join(base, "o", "r", "fixes", "20261202-100000-dddddd")
+	os.MkdirAll(req, 0o755)
+	os.WriteFile(filepath.Join(req, "request.md"), []byte("---\nbranch: topic\nworktree: "+worktree+"\nproblem: dirty\n---\n\nx\n"), 0o644)
+	Dispatch(base, os.Stdout)
+	if _, err := os.Stat(filepath.Join(req, "fix-run.md")); err == nil {
+		t.Error("nahid went to a tree that is not one of o/r's")
+	}
+}
+
+// reposTree is a worktree of o/r's box checkout, ~/projects/r, on topic: the only kind of tree a
+// fix request may name.
+func reposTree(t *testing.T) string {
+	t.Helper()
+	repoDir := filepath.Join(os.Getenv("HOME"), "projects", "r")
+	os.MkdirAll(repoDir, 0o755)
+	gitBox(t, repoDir)
+	tree := filepath.Join(t.TempDir(), "topic")
+	mustRun(t, repoDir, "git", "worktree", "add", "--quiet", "-b", "topic", tree)
+	return tree
 }

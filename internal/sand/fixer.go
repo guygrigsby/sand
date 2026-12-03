@@ -176,15 +176,16 @@ func stepFixRequest(base string, repo Target, dir string, out io.Writer) error {
 	}
 	co := dispatchCheckout(worktree)
 	current, err := exec.Command("git", "-C", co.dir, "branch", "--show-current").Output()
-	if err != nil || strings.TrimSpace(string(current)) != branch {
-		return nil // not the tree the Mac named, or gone; nothing to fix there
+	if err != nil || strings.TrimSpace(string(current)) != branch || !reposOwnTree(repo, co.dir) {
+		return nil // not one of the repo's trees with that branch out; nothing to fix there
 	}
 	if treeInUse(co.dir) || treeFreshlyEdited(co.dir) {
 		return nil // someone is working there; the next dispatch looks again
 	}
-	// Any agent can write a request, so a tree gets two of nahid's runs a day, counted from the runs.
-	if treeFixRuns(base, repo, co.dir, 24*time.Hour) >= maxFixes {
-		return writeAtomic(filepath.Join(dir, "fix-run.md"), "---\nrun: none\nwhy: two fixes on this tree in a day already\n---\n")
+	// Any agent can write a request, for any of the repo's trees, so the repo gets two of these runs
+	// a day, counted from the runs. Not a boundary: the runs are box files too.
+	if requestFixRuns(base, repo, 24*time.Hour) >= maxFixes {
+		return writeAtomic(filepath.Join(dir, "fix-run.md"), "---\nrun: none\nwhy: two fixes in this repo in a day already\n---\n")
 	}
 	id, session := runID(), newSessionID()
 	run := AgentRun{
@@ -238,14 +239,15 @@ const freshEdit = 10 * time.Minute
 // treeFreshlyEdited reports whether any tracked change in dir is newer than freshEdit: an editor or
 // a session can work on a tree from outside it, holding no lock and no working directory there.
 func treeFreshlyEdited(dir string) bool {
-	out, err := exec.Command("git", "-C", dir, "diff", "--name-only", "HEAD").Output()
+	out, err := exec.Command("git", append(append([]string{"-C", dir}, gitSafe...), "status", "--porcelain", "-z", "--untracked-files=all")...).Output()
 	if err != nil {
 		return true // cannot tell, so do not touch it
 	}
-	for f := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
-		if f == "" {
+	for entry := range strings.SplitSeq(string(out), "\x00") {
+		if len(entry) < 4 {
 			continue
 		}
+		f := entry[3:]
 		if fi, err := os.Stat(filepath.Join(dir, f)); err == nil && time.Since(fi.ModTime()) < freshEdit {
 			return true
 		}
@@ -253,16 +255,38 @@ func treeFreshlyEdited(dir string) bool {
 	return false
 }
 
-// treeFixRuns is how many of nahid's runs worked in tree within the last window, by their records.
-func treeFixRuns(base string, repo Target, tree string, window time.Duration) int {
+// requestFixRuns is how many of nahid's runs for fix requests, the ones with no ticket, repo had
+// within the last window, by their records.
+func requestFixRuns(base string, repo Target, window time.Duration) int {
 	runs, _ := filepath.Glob(filepath.Join(base, repo.Owner, repo.Repo, "runs", "*", "run.md"))
 	n := 0
 	for _, r := range runs {
 		rec := readFile(r)
 		started, err := time.Parse(time.RFC3339, frontMatterValue(rec, "started_at"))
-		if frontMatterValue(rec, "kind") == "fix" && frontMatterValue(rec, "checkout") == tree && err == nil && time.Since(started) < window {
+		if frontMatterValue(rec, "kind") == "fix" && frontMatterValue(rec, "ticket") == "" && err == nil && time.Since(started) < window {
 			n++
 		}
 	}
 	return n
+}
+
+// reposOwnTree reports whether tree is a worktree of repo's box checkout, ~/projects/<repo>, by
+// git's own list. A fix request names its tree, and any agent can write one, so a tree outside
+// the repo, the sand checkout or another repo's, is never nahid's to touch.
+func reposOwnTree(repo Target, tree string) bool {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	out, err := exec.Command("git", append(append([]string{"-C", filepath.Join(home, "projects", segment(repo.Repo))}, gitSafe...),
+		"worktree", "list", "--porcelain", "-z")...).Output()
+	if err != nil {
+		return false
+	}
+	for _, wt := range parseWorktrees(string(out)) {
+		if filepath.Clean(wt.dir) == filepath.Clean(tree) {
+			return true
+		}
+	}
+	return false
 }

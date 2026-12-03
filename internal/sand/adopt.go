@@ -23,13 +23,19 @@ import (
 const declinedAdoption = "declined"
 
 // adoptionRecord is what the Mac recorded for a hand-made branch: its ticket key, or declined.
+// The record is filed under a name made safe for a file, which two branches can share (guy/foo,
+// guy-foo), so it holds the branch it was for and answers for that branch only.
 func adoptionRecord(repo, branch string) (string, bool) {
 	p, err := statePath("adopted", repo, segment(branch))
 	if err != nil {
 		return "", false
 	}
 	b, err := os.ReadFile(p)
-	return strings.TrimSpace(string(b)), err == nil
+	what, recorded, _ := strings.Cut(strings.TrimSpace(string(b)), " ")
+	if err != nil || recorded != branch {
+		return "", false
+	}
+	return what, true
 }
 
 func recordAdoption(repo, branch, what string) error {
@@ -40,7 +46,7 @@ func recordAdoption(repo, branch, what string) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(p, []byte(what+"\n"), 0o600)
+	return os.WriteFile(p, []byte(what+" "+branch+"\n"), 0o600)
 }
 
 // branchTicket is the ticket a branch works: the key its name carries, or the one the Mac
@@ -152,4 +158,20 @@ func nextTaskNumber(cfg Config, repo Target) (string, error) {
 		return "", fmt.Errorf("taking a task number on %s: got %q", cfg.Host, n)
 	}
 	return n, nil
+}
+
+// adoptedKey reports whether the Mac adopted some branch of repo as ticket key.
+func adoptedKey(repo, key string) bool {
+	p, err := statePath("adopted", repo, "x")
+	if err != nil {
+		return false
+	}
+	entries, _ := os.ReadDir(filepath.Dir(p))
+	for _, e := range entries {
+		b, _ := os.ReadFile(filepath.Join(filepath.Dir(p), e.Name()))
+		if what, _, _ := strings.Cut(strings.TrimSpace(string(b)), " "); what == key {
+			return true
+		}
+	}
+	return false
 }
