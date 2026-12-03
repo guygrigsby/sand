@@ -74,7 +74,7 @@ func draftTarget(cfg Config, b boxBranch) (Target, error) {
 	if cfg.BranchPrefix == "" {
 		return t, nil
 	}
-	if key, ok := ticketFromBranch(cfg.BranchPrefix, t.Branch); ok {
+	if key, ok := branchTicket(cfg, t.Slug(), t.Branch); ok {
 		t.Ticket = key
 		return t, nil
 	}

@@ -208,7 +208,7 @@ func eachBoxBranch(cmd *cobra.Command, fn func(boxBranch) error) error {
 	}
 	if flagTicket != "" {
 		branches = slices.DeleteFunc(branches, func(b boxBranch) bool {
-			key, ok := ticketFromBranch(cfg.BranchPrefix, b.target.Branch)
+			key, ok := branchTicket(cfg, b.target.Slug(), b.target.Branch)
 			return !ok || key != flagTicket
 		})
 		switch len(branches) {

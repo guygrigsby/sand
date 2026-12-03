@@ -233,7 +233,7 @@ func closeWithdrawn(cfg Config, e Event, show func(title, msg string) error) err
 		return fmt.Errorf("reading ticket %s: %w", e.Ticket, err)
 	}
 	branch := strings.TrimSpace(out)
-	if key, ok := ticketFromBranch(cfg.BranchPrefix, branch); !ok || key != e.Ticket || !validBranch(branch) {
+	if key, ok := branchTicket(cfg, e.Repo, branch); !ok || key != e.Ticket || !validBranch(branch) {
 		return nil // not withdrawn, or not a branch that is this ticket's
 	}
 	var open []struct {

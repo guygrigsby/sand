@@ -320,9 +320,9 @@ func TestUpOpensAPRForEveryDraft(t *testing.T) {
 	if mustRun(t, dir, "git", "rev-parse", "feature") != featureBefore {
 		t.Error("signed a branch with no draft")
 	}
-	// A branch with no draft gets its PR drafted rather than a "no PR draft" to act on.
-	if printed := out(); !strings.Contains(printed, "started  feature (no PR) drafting its PR") {
-		t.Errorf("summary does not say feature is being drafted:\n%s", printed)
+	// A branch with no draft is asked about for adoption; here there is no dialog to ask in.
+	if printed := out(); !strings.Contains(printed, "nothing  feature (no PR): could not ask whether to adopt it") {
+		t.Errorf("summary does not say feature could not be asked about:\n%s", printed)
 	}
 }
 
@@ -440,41 +440,5 @@ func TestUpSkipsAPRWithNothingNew(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(ghLog); strings.Count(string(b), "number=42") > 0 {
 		t.Errorf("asked GitHub about #42 anyway:\n%s", b)
-	}
-}
-
-// A branch made on the box by hand, with no ticket, PR or draft, is drafted by up itself, and the
-// next up opens it as a draft PR without asking: nothing between the work and the PR waits on the
-// operator to remember `sand pr create`.
-func TestUpDraftsThenOpensABranchMadeByHand(t *testing.T) {
-	dir, remote := signRepo(t)
-	base, ghLog := harness(t)
-	_, _, other := boxWithBranches(t, dir, remote, `[]`)
-	commit(t, other, "other.txt", "other\n", "other: work")
-	agent := filepath.Join(t.TempDir(), "draft-pr")
-	os.WriteFile(agent, []byte(`#!/bin/sh
-d=$(printf '%s\n' "$@" | sed -n 's|.* to \(.*\)/pr-title.txt.*|\1|p')
-mkdir -p "$d"
-echo "Title for $(git branch --show-current)" > "$d/pr-title.txt"
-echo "Body." > "$d/pr-description.md"
-`), 0o755)
-	cmd := upCmd()
-	flagAgent = agent
-	cmd.SetIn(strings.NewReader("")) // nobody to answer
-	out := captureStdout(t)
-	runUp(cmd, nil)
-	if printed := out(); !strings.Contains(printed, "started  other (no PR)") {
-		t.Errorf("up did not start drafting other:\n%s", printed)
-	}
-	waitForRuns(t, base)
-	cmd = upCmd()
-	flagAgent = agent
-	cmd.SetIn(strings.NewReader(""))
-	out = captureStdout(t)
-	runUp(cmd, nil)
-	printed := out()
-	log := read(t, ghLog)
-	if !strings.Contains(log, "--head\nother\n") || !strings.Contains(log, "\n--draft\n") {
-		t.Errorf("the second up did not open other's draft as a draft PR:\n%s\n%s", printed, log)
 	}
 }

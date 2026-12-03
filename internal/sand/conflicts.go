@@ -44,7 +44,7 @@ func mergeConflicts(cfg Config, slug string, show func(title, msg string) error,
 		}
 	}) {
 		a := all[key]
-		if a.withdrawn || a.merged || !isApproved(slug, key) || !ticketsOwnBranch(cfg, key, a.branch) {
+		if a.withdrawn || a.merged || !isApproved(slug, key) || !ticketsOwnBranch(cfg, slug, key, a.branch) {
 			continue
 		}
 		var prs []openPR

@@ -327,13 +327,25 @@ func stepCheck(base string, repo Target, dir string, c branchCheck, out io.Write
 func resumeWithFindings(base string, repo Target, dir, ticket, key string, c branchCheck, out io.Writer) error {
 	resumed := filepath.Join(dir, c.name+"-resumed.md")
 	session, worktree := latestSession(base, repo, key), frontMatterValue(ticket, "worktree")
-	if session == "" || worktree == "" {
+	// A ticket worked in a session with the operator answers its findings in that session, and a
+	// second agent in the tree would edit alongside it.
+	if worktree == "" || session == "" && frontMatterValue(ticket, "source") == "local" {
 		return writeAtomic(resumed, "---\nrun: none\nwhy: no session to resume\n---\n")
+	}
+	argv := resumeArgs(ticket, session)
+	if session == "" {
+		// No session to resume, an adopted branch's: a fresh agent answers, rather than nobody,
+		// which the gate used to count as answered with every finding unread.
+		session = newSessionID()
+		argv = append(append([]string(nil), dispatchHarness...), "--session-id", session, "--permission-mode", "bypassPermissions")
+		if tier, ok := parseTier(frontMatterValue(ticket, "tier")); ok {
+			argv = append(argv, "--model", string(tier))
+		}
 	}
 	id := runID()
 	run := AgentRun{
 		Dir: worktree, Lock: dispatchCheckout(worktree).lock(base, repo.Repo),
-		Command: resumeArgs(ticket, session),
+		Command: argv,
 		Prompt: answerPrompt(c, key, frontMatterBody(readFile(filepath.Join(dir, c.name+".md"))),
 			filepath.Join(dir, "pr-description.md")),
 		Kind: "resume", Session: session, Ticket: key,

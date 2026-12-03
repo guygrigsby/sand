@@ -18,6 +18,7 @@
 | Peer review | The Opus pass over a finished branch after its audit is answered, the way a teammate reads a PR, written to `tickets/<key>/peer-review.md`. | Sand |
 | Branch check | An audit or a peer review: a read-only pass whose findings the branch's agent answers before the PR opens. | Sand |
 | Fixer | nahid, the one agent outside the roster's tiers, on Fable: started by dispatch when a ticket's step fails, or asked by an agent with `to: nahid`. It fixes the box and retries; it never edits a ticket's code. | Sand |
+| Adoption | A branch made on the box by hand that the operator, asked once by `up`, took on as a task: its key recorded on the Mac under `~/.local/state/sand/adopted/`, its ticket.md `source: adopted`. | Sand |
 | Approval | The operator's yes to a ticket running to its draft PR, given at intake or from Up, recorded on the Mac under `~/.local/state/sand/approved/`. Only approved tickets publish on their own. | Sand |
 | Event | A fact the box tells the Mac (`run.ended`, `question.asked`, `inbox.waiting`, `publish.requested`, `ticket.withdrawn`), spooled under `events/` until the Mac acks it. Never a command. | Sand |
 | Run | One harness process the box supervises for an assignment: the first work, a review round, a CI round or a description. | Sand |

@@ -364,20 +364,13 @@ func runUp(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		err = handToFixer(b, runUpTarget(cmd, nil, &target))
-		// A branch made by hand, with no ticket and no draft: start the agent that drafts its PR,
-		// and the next up opens it. A ticket's missing draft is its agent not being done yet.
-		if errors.Is(err, errNoDraft) && target.Ticket == "" && !flagDryRun {
-			job, derr := draftPR(cfg, b)
-			if derr != nil || job == nil {
-				return cmp.Or(derr, err)
-			}
-			if err := ensureRemoteSkill(cfg, io.Discard); err != nil {
-				return err
-			}
-			if serr := startAgent(job.run); !errors.Is(serr, errStarted) {
+		// A branch made by hand, with no ticket, issue or draft: asked about once, and adopted as a
+		// ticket on a yes. A ticket's missing draft is its agent not being done yet.
+		if errors.Is(err, errNoDraft) && target.Ticket == "" && target.Number == 0 && !flagDryRun {
+			if serr := ensureRemoteSkill(cfg, io.Discard); serr != nil {
 				return serr
 			}
-			return fmt.Errorf("%w drafting its PR; the next up opens it", errStarted)
+			return adoptBranch(cfg, b)
 		}
 		return err
 	})
@@ -2022,7 +2015,7 @@ func recordPublication(cfg Config, target Target, branch string) {
 	key := target.Ticket
 	if key == "" {
 		var ok bool
-		if key, ok = ticketFromBranch(cfg.BranchPrefix, branch); !ok {
+		if key, ok = branchTicket(cfg, target.Slug(), branch); !ok {
 			return
 		}
 	}
