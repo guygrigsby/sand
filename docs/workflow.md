@@ -193,7 +193,9 @@ opens each as a draft PR. The model and its decisions: `docs/specs/tickets.md`, 
   confirmation shows them, and `y <key>=<tier>` overrides one. A ticket goes to the first free
   agent of its tier. The roster is twelve agents, four per tier, each bound to its tier for every
   run (`roster.go`, ADR 0002), so a full tier fails that ticket and says so. Triage that fails
-  falls back to `sonnet` rather than refusing the ticket. A typed ticket's description ends at a
+  falls back to `sonnet` rather than refusing the ticket. The ticket goes to the
+  harness on stdin, because claude's `--tools` takes every argument after it: a prompt passed as
+  an argument left `--print` with no input, so every triage failed and every ticket went to sonnet. A typed ticket's description ends at a
   line holding only a dot, so the confirmation can still be read after it.
 - **A CSV's tickets are listed and asked about before anything is assigned.** A CSV can come
   from the box's inbox, which any agent there can write, and every ticket becomes an agent's

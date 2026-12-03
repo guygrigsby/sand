@@ -551,11 +551,14 @@ func TestParseAssignAnswerTakesOverrides(t *testing.T) {
 	}
 }
 
-// fakeTriage answers every ticket with the same tier, the way a Haiku pass would.
+// fakeTriage answers every ticket with the same tier, the way a Haiku pass would. Like the
+// harness, it fails when the ticket is not on stdin: `--tools` takes every argument after it,
+// so a prompt passed as one reaches no one.
 func fakeTriage(t *testing.T, answer string) {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "triage")
-	if err := os.WriteFile(p, []byte("#!/bin/sh\necho '"+answer+"'\n"), 0o755); err != nil {
+	script := "#!/bin/sh\n[ $# -eq 0 ] && grep -q '<ticket>' || { echo 'Error: Input must be provided' >&2; exit 1; }\necho '" + answer + "'\n"
+	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	saved := triageCommand

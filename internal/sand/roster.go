@@ -62,7 +62,7 @@ type triaged struct {
 	reason string
 }
 
-// triageCommand is the harness line triage runs on the box, the ticket appended as one argument.
+// triageCommand is the harness line triage runs on the box, the ticket on its stdin.
 // Haiku with every tool off: it reads the ticket and answers, nothing more. A var so a test can
 // stand in for it without reaching a real harness.
 var triageCommand = []string{"claude", "--print", "--model", "haiku", "--tools", ""}
@@ -102,13 +102,15 @@ func triage(cfg Config, tickets []Ticket) []triaged {
 	var wg sync.WaitGroup
 	for i, t := range tickets {
 		wg.Go(func() {
-			argv := append(append([]string(nil), triageCommand...), triagePrompt(t))
-			quoted := make([]string, len(argv))
-			for j, a := range argv {
+			quoted := make([]string, len(triageCommand))
+			for j, a := range triageCommand {
 				quoted[j] = shellQuote(a)
 			}
 			remote := `PATH="$HOME/.local/bin:$HOME/bin:$PATH"; ` + strings.Join(quoted, " ")
-			got, err := remoteSh(cfg.Host, remote).Output()
+			cmd := remoteSh(cfg.Host, remote)
+			// On stdin, not as an argument: claude's --tools takes every argument after it.
+			cmd.Stdin = strings.NewReader(triagePrompt(t))
+			got, err := cmd.Output()
 			if err != nil {
 				out[i] = triaged{tierSonnet, fmt.Sprintf("triage failed (%v); sonnet by default", err)}
 				return
