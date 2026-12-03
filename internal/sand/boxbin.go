@@ -73,9 +73,7 @@ func runDispatch() error {
 // writeAuditModel puts the configured audit model where the box's dispatcher reads it, since the
 // box holds no config of its own.
 func writeAuditModel(cfg Config) error {
-	cmd := boxShell(cfg.Host, "mkdir -p "+remoteQuote(cfg.RemoteDir)+" && cat > "+remoteQuote(cfg.RemoteDir+"/audit-model"))
-	cmd.Stdin = strings.NewReader(cfg.AuditModel + "\n")
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := writeBox(cfg, "mkdir -p "+remoteQuote(cfg.RemoteDir)+" && cat > "+remoteQuote(cfg.RemoteDir+"/audit-model"), cfg.AuditModel+"\n"); err != nil {
 		return fmt.Errorf("writing the audit model on %s: %w (%s)", cfg.Host, err, strings.TrimSpace(string(out)))
 	}
 	return nil
@@ -139,9 +137,7 @@ func writeRoster(cfg Config) error {
 	}
 	fmt.Fprintf(&b, "%s fable\n", fixerName)
 	q := remoteQuote(cfg.RemoteDir)
-	cmd := boxShell(cfg.Host, "mkdir -p "+q+" && cat > "+q+"/.roster.tmp && mv "+q+"/.roster.tmp "+q+"/roster")
-	cmd.Stdin = strings.NewReader(b.String())
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := writeBox(cfg, "mkdir -p "+q+" && cat > "+q+"/.roster.tmp && mv "+q+"/.roster.tmp "+q+"/roster", b.String()); err != nil {
 		return fmt.Errorf("writing the roster on %s: %w (%s)", cfg.Host, err, strings.TrimSpace(string(out)))
 	}
 	return nil

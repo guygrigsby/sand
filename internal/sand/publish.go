@@ -161,9 +161,7 @@ func writePublishRecord(cfg Config, td, outcome, url, why string) error {
 		body += "\n" + why + "\n"
 	}
 	q := remoteQuote(td)
-	cmd := boxShell(cfg.Host, "mkdir -p "+q+" && cat > "+q+"/.publish.md.tmp && mv "+q+"/.publish.md.tmp "+q+"/publish.md")
-	cmd.Stdin = strings.NewReader(body)
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := writeBox(cfg, "mkdir -p "+q+" && cat > "+q+"/.publish.md.tmp && mv "+q+"/.publish.md.tmp "+q+"/publish.md", body); err != nil {
 		return fmt.Errorf("writing publish.md: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
 	return nil
@@ -258,7 +256,7 @@ func closeWithdrawn(cfg Config, e Event, show func(title, msg string) error, ask
 		if !asks.due("close " + e.Repo + " " + e.Ticket) {
 			return nil
 		}
-		ok, err := askOperator(fmt.Sprintf("%s in %s was withdrawn on the run board. Close #%d?", e.Ticket, e.Repo, pr.Number))
+		ok, err := askOperator(fmt.Sprintf("The run board reports %s in %s withdrawn. Close #%d? Decline if you did not withdraw it.", e.Ticket, e.Repo, pr.Number))
 		if err != nil || !ok {
 			return err
 		}

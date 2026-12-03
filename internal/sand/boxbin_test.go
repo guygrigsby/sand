@@ -156,3 +156,27 @@ func TestTheRosterIsWrittenToTheBox(t *testing.T) {
 		t.Errorf("roster:\n%s", got)
 	}
 }
+
+// Writes to the box are bounded as reads are: a FIFO planted where a temp file goes blocks the
+// write's open, and writeRoster runs on watch's path, so it would stop watch.
+func TestABoxWriteIsBounded(t *testing.T) {
+	base, _ := harness(t)
+	os.MkdirAll(base, 0o755)
+	if err := syscall.Mkfifo(filepath.Join(base, ".roster.tmp"), 0o600); err != nil {
+		t.Skip(err)
+	}
+	saved := boxReadTimeout
+	boxReadTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { boxReadTimeout = saved })
+	cfg, _ := Resolve(flagHost, flagRemoteDir)
+	done := make(chan error, 1)
+	go func() { done <- writeRoster(cfg) }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("a write into a FIFO succeeded")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a FIFO in place of the roster's temp file hung the write")
+	}
+}

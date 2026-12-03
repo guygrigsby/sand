@@ -186,13 +186,28 @@ var boxReadTimeout = 30 * time.Second
 
 // readBox runs one line on the box that reads its files, bounded in time.
 func readBox(cfg Config, line string) (string, error) {
+	out, err := runBox(cfg, line, nil, false)
+	return string(out), err
+}
+
+// writeBox runs one line on the box that writes body to its files, bounded in time as a read is:
+// a FIFO planted where a file goes blocks the write's open, and watch with it. It returns what
+// the line printed, stdout and stderr.
+func writeBox(cfg Config, line, body string) ([]byte, error) {
+	return runBox(cfg, line, strings.NewReader(body), true)
+}
+
+func runBox(cfg Config, line string, stdin io.Reader, combined bool) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), boxReadTimeout)
 	defer cancel()
 	cmd := boxShell(cfg.Host, line)
 	c := exec.CommandContext(ctx, cmd.Path, cmd.Args[1:]...)
-	c.WaitDelay = time.Second // a child holding the pipe open does not hold the read
-	out, err := c.Output()
-	return string(out), err
+	c.WaitDelay = time.Second // a child holding the pipe open does not hold the call
+	c.Stdin = stdin
+	if combined {
+		return c.CombinedOutput()
+	}
+	return c.Output()
 }
 
 // handleEvent re-reads what the event names from the box and shows a notice when the operator

@@ -145,9 +145,7 @@ func requestFix(cfg Config, repo Target, branch, worktree, problem, why string) 
 	dir := remoteQuote(path.Join(cfg.RemoteDir, segment(repo.Owner), segment(repo.Repo), "fixes", id))
 	body := fmt.Sprintf("---\nbranch: %s\nworktree: %s\nproblem: %s\nrequested_at: %s\n---\n\n%s\n",
 		branch, worktree, problem, time.Now().UTC().Format(time.RFC3339), why)
-	cmd := boxShell(cfg.Host, "mkdir -p "+dir+" && cat > "+dir+"/.request.md.tmp && mv "+dir+"/.request.md.tmp "+dir+"/request.md")
-	cmd.Stdin = strings.NewReader(body)
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := writeBox(cfg, "mkdir -p "+dir+" && cat > "+dir+"/.request.md.tmp && mv "+dir+"/.request.md.tmp "+dir+"/request.md", body); err != nil {
 		return "", fmt.Errorf("writing the request on %s: %w (%s)", cfg.Host, err, strings.TrimSpace(string(out)))
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {

@@ -2028,10 +2028,8 @@ func recordPublication(cfg Config, target Target, branch string) {
 		return
 	}
 	td := remoteQuote(target.ticketPath(cfg.RemoteDir, key))
-	cmd := boxShell(cfg.Host, "[ -d "+td+" ] || exit 0; cat > "+td+"/.published.md.tmp && mv "+td+"/.published.md.tmp "+td+"/published.md")
-	cmd.Stdin = strings.NewReader(fmt.Sprintf("---\npr: %d\nurl: %s\nhead: %s\npublished_at: %s\n---\n",
-		target.Number, target.URL, strings.TrimSpace(head), time.Now().UTC().Format(time.RFC3339)))
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := writeBox(cfg, "[ -d "+td+" ] || exit 0; cat > "+td+"/.published.md.tmp && mv "+td+"/.published.md.tmp "+td+"/published.md", fmt.Sprintf("---\npr: %d\nurl: %s\nhead: %s\npublished_at: %s\n---\n",
+		target.Number, target.URL, strings.TrimSpace(head), time.Now().UTC().Format(time.RFC3339))); err != nil {
 		warn(fmt.Sprintf("%s's PR is open, but its published.md was not written on %s: %v (%s)", key, cfg.Host, err, strings.TrimSpace(string(out))))
 	}
 }

@@ -159,10 +159,8 @@ func startMerge(cfg Config, repo Target, key string, co boxCheckout, pr openPR) 
 	// merge-run.md is for the run board to show; nothing on the Mac reads it.
 	td := repo.ticketPath(cfg.RemoteDir, key)
 	q := remoteQuote(td)
-	cmd := boxShell(cfg.Host, "cat > "+q+"/.merge-run.md.tmp && mv "+q+"/.merge-run.md.tmp "+q+"/merge-run.md")
-	cmd.Stdin = strings.NewReader("---\nrun: " + path.Base(run.RunDir) + "\nhead: " + pr.HeadRefOid + "\nbase: " + pr.BaseRefName +
-		"\nstarted_at: " + time.Now().UTC().Format(time.RFC3339) + "\n---\n")
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := writeBox(cfg, "cat > "+q+"/.merge-run.md.tmp && mv "+q+"/.merge-run.md.tmp "+q+"/merge-run.md", "---\nrun: "+path.Base(run.RunDir)+"\nhead: "+pr.HeadRefOid+"\nbase: "+pr.BaseRefName+
+		"\nstarted_at: "+time.Now().UTC().Format(time.RFC3339)+"\n---\n"); err != nil {
 		return fmt.Sprintf("%s: started its merge agent, but could not record it: %v (%s)", key, err, strings.TrimSpace(string(out)))
 	}
 	return fmt.Sprintf("%s: its PR conflicts with %s; an agent is merging it on the box", key, pr.BaseRefName)
