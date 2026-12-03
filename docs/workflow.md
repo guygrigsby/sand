@@ -190,7 +190,9 @@ opens each as a draft PR. The model and its decisions: `docs/specs/tickets.md`, 
   `docs/specs/tickets.md` has the layout the page writes.
 - **Triage proposes each ticket's model before you are asked.** A Haiku pass per ticket, all at
   once and with every tool off, answers `opus`, `sonnet` or `haiku` and a reason. The
-  confirmation shows them, and `y <key>=<tier>` overrides one. A ticket goes to the first free
+  confirmation shows them, and `y <key>=<tier>` overrides one. The intake dialog takes the same
+  `<key>=<tier>` words in a text field, because a full tier otherwise left the dialog path with no
+  way to send a ticket elsewhere short of a terminal. A ticket goes to the first free
   agent of its tier. The roster is twelve agents, four per tier, each bound to its tier for every
   run (`roster.go`, ADR 0002), so a full tier fails that ticket and says so. Triage that fails
   falls back to `sonnet` rather than refusing the ticket. The ticket goes to the

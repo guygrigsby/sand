@@ -183,28 +183,44 @@ func confirmTickets(cfg Config, source string, tickets []Ticket, answers *bufio.
 
 // dialogTickets asks about a batch in one macOS dialog, naming where it came from: the tickets,
 // each with its tier, and that each runs to its draft PR with no further question. The text is
-// the CSV's, made plain. A batch longer than the dialog can show is refused, not approved unseen.
+// the CSV's, made plain. Its text field takes the terminal's <key>=<tier> changes; one it cannot
+// read is asked again with the reason. A batch longer than the dialog can show is refused, not
+// approved unseen.
 func dialogTickets(source string, tickets []Ticket, tiers []triaged) map[string]triaged {
 	const shown = 12
 	if len(tickets) > shown {
 		warn(fmt.Sprintf("%s holds %d tickets, more than the dialog shows; run `sand new --inbox` in a terminal", source, len(tickets)))
 		return nil
 	}
+	keys := make([]string, len(tickets))
 	var msg strings.Builder
 	fmt.Fprintf(&msg, "Assign %d ticket(s) from %s? Each runs to its draft PR with no further question.\n", len(tickets), source)
 	for i, t := range tickets {
+		keys[i] = t.Key
 		fmt.Fprintf(&msg, "\n%s  %s → %s", t.Key, plainLine(t.Summary), tiers[i].tier)
 	}
-	ok, err := askOperator(msg.String())
-	if err != nil {
-		warn(err.Error())
+	msg.WriteString("\n\nChange a tier with <key>=opus, sonnet or haiku, or leave it empty:")
+	problem := ""
+	for {
+		answer, ok, err := askOperatorAnswer(msg.String() + problem)
+		if err != nil {
+			warn(err.Error())
+		}
+		if !ok {
+			return nil
+		}
+		_, overrides, err := parseAssignAnswer("y "+answer, keys)
+		if err != nil {
+			problem = "\n\n" + err.Error()
+			continue
+		}
+		got := map[string]triaged{}
+		for i, k := range keys {
+			got[k] = tiers[i]
+			if t, ok := overrides[k]; ok {
+				got[k] = triaged{t, "operator"}
+			}
+		}
+		return got
 	}
-	if !ok {
-		return nil
-	}
-	got := map[string]triaged{}
-	for i, t := range tickets {
-		got[t.Key] = tiers[i]
-	}
-	return got
 }

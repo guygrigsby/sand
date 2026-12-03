@@ -170,22 +170,39 @@ func writePublishRecord(cfg Config, td, outcome, url, why string) error {
 // askOperator asks the operator a yes or no in a macOS dialog, defaulting to Decline, and gives up
 // as a decline after ten minutes. The words go in as an argument, never inside the script.
 var askOperator = func(msg string) (bool, error) {
+	out, err := operatorDialog(msg, "")
+	return err == nil && out == "Approve", err
+}
+
+// askOperatorAnswer is askOperator with a one-line text field under the words, returning what was
+// typed there and whether the operator approved.
+var askOperatorAnswer = func(msg string) (string, bool, error) {
+	out, err := operatorDialog(msg, `default answer ""`)
+	button, typed, _ := strings.Cut(out, "\n")
+	return strings.TrimSpace(typed), err == nil && button == "Approve", err
+}
+
+// operatorDialog shows the Decline and Approve dialog, with extra display dialog parameters, and
+// returns the button pressed, then a newline and the text typed when there is a field. Cancel and
+// the ten-minute give-up both read as Decline.
+func operatorDialog(msg, extra string) (string, error) {
 	if runtime.GOOS != "darwin" {
-		return false, fmt.Errorf("the dialog is macOS's, and this is %s", runtime.GOOS)
+		return "", fmt.Errorf("the dialog is macOS's, and this is %s", runtime.GOOS)
 	}
 	var stderr bytes.Buffer
 	cmd := exec.Command("osascript", "-e", "on run argv", "-e",
-		`set r to display dialog (item 1 of argv) with title "sand" buttons {"Decline", "Approve"} default button "Decline" cancel button "Decline" giving up after 600`,
-		"-e", `if gave up of r then return "Decline"`, "-e", "return button returned of r", "-e", "end run", msg)
+		`set r to display dialog (item 1 of argv) `+extra+` with title "sand" buttons {"Decline", "Approve"} default button "Decline" cancel button "Decline" giving up after 600`,
+		"-e", `if gave up of r then return "Decline"`, "-e", "try", "-e", `return (button returned of r) & linefeed & (text returned of r)`,
+		"-e", "end try", "-e", "return button returned of r", "-e", "end run", msg)
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
 		if strings.Contains(stderr.String(), "-128") { // the cancel button: Decline
-			return false, nil
+			return "Decline", nil
 		}
-		return false, fmt.Errorf("the dialog: %w (%s)", err, strings.TrimSpace(stderr.String()))
+		return "", fmt.Errorf("the dialog: %w (%s)", err, strings.TrimSpace(stderr.String()))
 	}
-	return strings.TrimSpace(string(out)) == "Approve", nil
+	return strings.TrimRight(string(out), "\n"), nil
 }
 
 // publishUp runs this sand's up for one ticket in its checkout and returns the PR it opened.

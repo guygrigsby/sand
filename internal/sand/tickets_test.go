@@ -851,10 +851,10 @@ func TestNewFromInboxAsksInADialog(t *testing.T) {
 	name := "20261201-100000-a.csv"
 	os.WriteFile(filepath.Join(inbox, name), []byte("Issue key,Summary\nPLAT-1,Fix the leak\n"), 0o644)
 	var asked string
-	saved := askOperator
-	askOperator = func(msg string) (bool, error) { asked = msg; return false, nil }
+	saved := askOperatorAnswer
+	askOperatorAnswer = func(msg string) (string, bool, error) { asked = msg; return "", false, nil }
 	flagInbox, flagDialog = true, true
-	t.Cleanup(func() { askOperator, flagInbox, flagDialog = saved, false, false })
+	t.Cleanup(func() { askOperatorAnswer, flagInbox, flagDialog = saved, false, false })
 	t.Setenv("SAND_CHECKOUTS", "o/r=/mac/r")
 	// A repo this Mac does not check out is not asked about: any agent can make an inbox.
 	other := filepath.Join(base, "x", "y", "inbox")
@@ -933,11 +933,37 @@ func TestTheIntakeDialogRefusesWhatItCannotShow(t *testing.T) {
 	for i := range tickets {
 		tickets[i] = Ticket{Key: fmt.Sprintf("PLAT-%d", i+1), Summary: "x"}
 	}
-	saved := askOperator
-	askOperator = func(string) (bool, error) { t.Error("asked about more than it showed"); return true, nil }
-	t.Cleanup(func() { askOperator = saved })
+	saved := askOperatorAnswer
+	askOperatorAnswer = func(string) (string, bool, error) { t.Error("asked about more than it showed"); return "", true, nil }
+	t.Cleanup(func() { askOperatorAnswer = saved })
 	if got := dialogTickets("o/r inbox/a.csv", tickets, tiers); got != nil {
 		t.Errorf("approved %d tickets unseen", len(got))
+	}
+}
+
+// The dialog takes the terminal's tier changes in its text field: one it cannot read is asked
+// again, saying why, and a ticket not named keeps triage's tier.
+func TestTheIntakeDialogTakesTierChanges(t *testing.T) {
+	tickets := []Ticket{{Key: "PLAT-1", Summary: "One"}, {Key: "PLAT-2", Summary: "Two"}}
+	tiers := []triaged{{tierSonnet, "scoped"}, {tierHaiku, "small"}}
+	answers := []string{"PLAT-1=gpt", "PLAT-1=opus"}
+	var asked []string
+	saved := askOperatorAnswer
+	askOperatorAnswer = func(msg string) (string, bool, error) {
+		asked = append(asked, msg)
+		a := answers[0]
+		answers = answers[1:]
+		return a, true, nil
+	}
+	t.Cleanup(func() { askOperatorAnswer = saved })
+
+	got := dialogTickets("o/r inbox/a.csv", tickets, tiers)
+
+	if len(asked) != 2 || !strings.Contains(asked[1], `"PLAT-1=gpt"`) {
+		t.Fatalf("a bad change was not asked again with its error: %q", asked)
+	}
+	if got["PLAT-1"] != (triaged{tierOpus, "operator"}) || got["PLAT-2"] != tiers[1] {
+		t.Errorf("tiers %v; want PLAT-1 opus by the operator and PLAT-2 triage's haiku", got)
 	}
 }
 
