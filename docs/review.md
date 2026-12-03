@@ -98,8 +98,10 @@ stale, the same reason the skill comes from the Mac's binary.
 - **The outcome is finished, failed, stopped or lost.** `systemctl stop` is told apart from a
   crash by systemd's own variables (`EXIT_CODE=killed`, `EXIT_STATUS=TERM`, `SERVICE_RESULT=success`).
   A unit gone with no end recorded is lost, which is a reboot. `run.sh follow` used to write
-  `lost` for one, and it is gone with following: the run board derives lost from systemd, and
-  nothing in sand writes it now.
+  `lost` for one, and went with following. Now every dispatch asks systemd about each run with no
+  `end.md` and writes `outcome: lost` for one whose unit systemd no longer knows, two minutes or
+  more after it started, so Retry and nahid see it fail. After a reboot nothing ends to start a
+  dispatch, so `sand watch` starts one each time it connects.
 - **A ticket's run carries its key in systemd**, `Environment=SAND_TICKET=<key>`, set when the unit
   is created, and read with `systemctl --user show -p Environment`. The run board finds an
   assignment's running units this way to stop them on a withdrawal. `run.md` says the same thing,

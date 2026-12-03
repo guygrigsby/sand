@@ -86,6 +86,11 @@ func watchOnce(cfg Config, log, boxText io.Writer, n *notices, asks *publishAsks
 	if err := writeRoster(cfg); err != nil {
 		fmt.Fprintf(log, "%v\n", err)
 	}
+	// A connection after the box rebooted is the event that finds what the reboot left: runs
+	// with no end, and steps nobody dispatched.
+	if err := kickDispatch(cfg); err != nil {
+		fmt.Fprintf(log, "%v\n", err)
+	}
 	cmd := remoteSh(cfg.Host, `"$HOME"/`+boxBinaryPath+" box events --remote-dir "+remoteQuote(cfg.RemoteDir),
 		"-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3")
 	cmd.Stderr = boxText

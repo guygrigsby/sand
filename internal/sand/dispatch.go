@@ -105,6 +105,7 @@ func Dispatch(base string, out io.Writer) error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return err
 	}
+	recordLostRuns(base)
 	requests, _ := filepath.Glob(filepath.Join(base, "*", "*", "help", "*", "request.md"))
 	slices.Sort(requests)
 	var errs []error
@@ -722,4 +723,34 @@ func askFixer(base string, repo Target, dir, from, key, ticket, question string,
 	}
 	fmt.Fprintf(out, "%s asked %s for help on %s, as %s\n", from, fixerName, key, run.Unit)
 	return writeAtomic(filepath.Join(dir, "helper.md"), "---\nhelper: "+fixerName+"\nrun: "+id+"\nstarted_at: "+time.Now().UTC().Format(time.RFC3339)+"\n---\n")
+}
+
+// lostAfter is how long a run may have no unit and no end before it counts as lost: a unit that
+// is still being started is not lost.
+const lostAfter = 2 * time.Minute
+
+// recordLostRuns writes end.md for every run whose unit systemd no longer knows and that has no
+// end: a reboot or a crash took it before ExecStopPost ran. Without this the run read as running
+// for good, so neither Retry nor nahid saw it fail. Only systemd's word counts; run.md says
+// which unit, and a run with no unit there is left alone.
+func recordLostRuns(base string) {
+	runs, _ := filepath.Glob(filepath.Join(base, "*", "*", "runs", "*", "run.md"))
+	for _, r := range runs {
+		dir := filepath.Dir(r)
+		if exists(filepath.Join(dir, "end.md")) {
+			continue
+		}
+		rec := readFile(r)
+		unit := frontMatterValue(rec, "unit")
+		started, err := time.Parse(time.RFC3339, frontMatterValue(rec, "started_at"))
+		if !strings.HasPrefix(unit, "sand-") || err != nil || time.Since(started) < lostAfter {
+			continue
+		}
+		out, err := exec.Command("systemctl", "--user", "show", "-p", "LoadState", "--value", unit).Output()
+		if err != nil || strings.TrimSpace(string(out)) != "not-found" {
+			continue
+		}
+		_ = writeAtomic(filepath.Join(dir, "end.md"), "---\noutcome: lost\nexit_code: -1\nended_at: "+
+			time.Now().UTC().Format(time.RFC3339)+"\nevidence: \"unit "+unit+" gone with no end recorded\"\n---\n")
+	}
 }

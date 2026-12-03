@@ -144,6 +144,7 @@ case $1 in
     case $3 in
       MainPID) if [ "$(cat "$u/state" 2>/dev/null)" = active ]; then cat "$u/pid"; else echo 0; fi ;;
       ActiveState) cat "$u/state" 2>/dev/null || echo inactive ;;
+      LoadState) if [ -d "$u" ]; then echo loaded; else echo not-found; fi ;;
     esac ;;
   stop) u=$FAKE_SYSTEMD/$2; touch "$u/stopped"; kill "$(cat "$u/child")" 2>/dev/null ;;
 esac

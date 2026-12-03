@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // dispatchBox lays out one assignment, PLAT-1 worked by shedu, whose work run has ended, and a
@@ -491,5 +492,30 @@ func noToolListBeforeThePrompt(t *testing.T, calls string) {
 		if strings.Contains(calls, f) {
 			t.Errorf("%q takes the arguments after it, the prompt among them:\n%s", strings.TrimSpace(f), calls)
 		}
+	}
+}
+
+// A run whose unit is gone with no end recorded, a reboot or a crash, is recorded lost, so Retry
+// and nahid see it fail. Nothing did once follow went: such a run stayed running for good.
+func TestDispatchRecordsARunWhoseUnitIsGoneAsLost(t *testing.T) {
+	base, _, _ := dispatchBox(t)
+	old := time.Now().Add(-10 * time.Minute).UTC().Format(time.RFC3339)
+	for id, unit := range map[string]string{"20261202-080000-aaaaaa": "sand-r-gone", "20261202-080000-bbbbbb": "sand-r-alive"} {
+		d := filepath.Join(base, "o", "r", "runs", id)
+		os.MkdirAll(d, 0o755)
+		os.WriteFile(filepath.Join(d, "run.md"), []byte("---\nkind: work\nunit: "+unit+"\nstarted_at: \""+old+"\"\n---\n"), 0o644)
+	}
+	alive := filepath.Join(os.Getenv("FAKE_SYSTEMD"), "sand-r-alive")
+	os.MkdirAll(alive, 0o755)
+	os.WriteFile(filepath.Join(alive, "state"), []byte("active\n"), 0o644)
+	t.Cleanup(func() { os.WriteFile(filepath.Join(alive, "state"), []byte("inactive\n"), 0o644) })
+	if err := Dispatch(base, os.Stdout); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, filepath.Join(base, "o", "r", "runs", "20261202-080000-aaaaaa", "end.md")); !strings.Contains(got, "outcome: lost") {
+		t.Errorf("the gone unit's run: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(base, "o", "r", "runs", "20261202-080000-bbbbbb", "end.md")); err == nil {
+		t.Error("recorded an end for a run still going")
 	}
 }
