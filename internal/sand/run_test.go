@@ -130,7 +130,7 @@ func TestRunScriptUnderRealSystemd(t *testing.T) {
 func TestRunLostBeforeStartDoesNotClaimARun(t *testing.T) {
 	r := testRun(t, "true")
 	ssh := filepath.Join(t.TempDir(), "ssh-drops-start")
-	if err := os.WriteFile(ssh, []byte("#!/bin/sh\nshift\ncase \"$*\" in *start*) exit 255 ;; esac\nexec $(command -v zsh || echo /bin/sh) -c \"$*\"\n"), 0o755); err != nil {
+	if err := os.WriteFile(ssh, []byte("#!/bin/sh\nshift\ncase \"$*\" in *start*) exit 255 ;; esac\nexec $(command -v zsh >/dev/null && echo zsh -f || echo /bin/sh) -c \"$*\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("SAND_SSH", ssh)

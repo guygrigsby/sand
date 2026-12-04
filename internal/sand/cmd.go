@@ -367,9 +367,6 @@ func runUp(cmd *cobra.Command, args []string) error {
 		// A branch made by hand, with no ticket, issue or draft: asked about once, and adopted as a
 		// ticket on a yes. A ticket's missing draft is its agent not being done yet.
 		if errors.Is(err, errNoDraft) && target.Ticket == "" && target.Number == 0 && !flagDryRun {
-			if serr := ensureRemoteSkill(cfg, io.Discard); serr != nil {
-				return serr
-			}
 			return adoptBranch(cfg, b)
 		}
 		return err
@@ -695,6 +692,9 @@ func signCmd() *cobra.Command {
 			}
 			// --yes answers for branches the operator has a PR for, or opted into with push_main.
 			// Any other is one the box put forward, so its diffstat is asked about whatever it says.
+			// Without --yes every branch is asked about, so which have PRs is not worth asking.
+			skipPRLookup = !flagYes
+			defer func() { skipPRLookup = false }()
 			return eachBoxBranch(cmd, func(b boxBranch) error {
 				return signBranch(cmd, b.target.Branch, flagYes && (b.hasPR || b.main), b.main, flagPush)
 			})

@@ -9,6 +9,7 @@ package sand
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -89,6 +90,11 @@ func adoptBranch(cfg Config, b boxBranch) error {
 			return err
 		}
 		return fmt.Errorf("%w: not adopted, as you said", errNothingToDo)
+	}
+	// Only now, on a yes: the drafting agent needs the skill on the box, and a branch declined
+	// should cost nothing.
+	if err := ensureRemoteSkill(cfg, io.Discard); err != nil {
+		return err
 	}
 	key, err := nextTaskNumber(cfg, b.target)
 	if err != nil {
