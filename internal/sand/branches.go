@@ -66,8 +66,9 @@ func isProtected(branch string) bool {
 var errNothingToDo = errors.New("nothing to do")
 
 // boxBranches is every branch checked out on the box that a command could act on: not
-// detached, not protected. One ssh call lists the checkouts and one gh call the open PRs, so
-// the cost does not grow with the number of worktrees.
+// detached, not protected. One ssh call lists the checkouts, and GitHub is asked about each
+// branch by name, all at once. It used to list the repo's open PRs and match, which in
+// tailscale/tailscale, with over 500 open, could not say for sure that a branch had none.
 func boxBranches(cfg Config) ([]boxBranch, error) {
 	repo, err := currentRepo()
 	if err != nil {
@@ -78,22 +79,11 @@ func boxBranches(cfg Config) ([]boxBranch, error) {
 	if err != nil {
 		return nil, err
 	}
-	var prs []struct {
-		Number      int    `json:"number"`
-		Title       string `json:"title"`
-		URL         string `json:"url"`
-		HeadRefName string `json:"headRefName"`
-		HeadRefOID  string `json:"headRefOid"`
-	}
-	const limit = 500
-	if err := ghJSON(&prs, "pr", "list", "--repo", repo.Slug(), "--state", "open", "--limit", strconv.Itoa(limit),
-		"--json", "number,title,url,headRefName,headRefOid"); err != nil {
-		return nil, fmt.Errorf("asking GitHub for the open PRs of %s: %w\n  gh auth status    says whether gh is logged in", repo.Slug(), err)
-	}
-	// A full page may be a truncated one, and a branch whose PR fell off the end would read as
-	// having none, which `up` answers by opening a second.
-	if len(prs) == limit {
-		return nil, fmt.Errorf("%s has %d or more open PRs, more than one list can say for sure; name the PR", repo.Slug(), limit)
+	var prs []boxPR
+	if !skipPRLookup {
+		if prs, err = openPRsOf(repo, checkouts); err != nil {
+			return nil, err
+		}
 	}
 	var out []boxBranch
 	var idle []string
@@ -382,3 +372,57 @@ func draftedReplies(cfg Config, repo Target) (map[int]bool, error) {
 	}
 	return drafted, nil
 }
+
+// boxPR is what boxBranches needs of an open PR.
+type boxPR struct {
+	Number      int    `json:"number"`
+	Title       string `json:"title"`
+	URL         string `json:"url"`
+	HeadRefName string `json:"headRefName"`
+	HeadRefOID  string `json:"headRefOid"`
+	// HeadRepositoryOwner is whose repo the head is in: a fork's PR from a branch of the same
+	// name is someone else's.
+	HeadRepositoryOwner struct {
+		Login string `json:"login"`
+	} `json:"headRepositoryOwner"`
+}
+
+// openPRsOf is the open PRs whose head is one of the checkouts' branches, one query per branch,
+// run at once. A failed query fails the lot: a branch whose PR could not be found would read as
+// having none, which up answers by opening a second.
+func openPRsOf(repo Target, checkouts []worktree) ([]boxPR, error) {
+	var branches []string
+	for _, wt := range checkouts {
+		if wt.branch != "" && !slices.Contains(branches, wt.branch) {
+			branches = append(branches, wt.branch)
+		}
+	}
+	found := make([][]boxPR, len(branches))
+	errs := make([]error, len(branches))
+	var wg sync.WaitGroup
+	for i, b := range branches {
+		wg.Go(func() {
+			errs[i] = ghJSON(&found[i], "pr", "list", "--repo", repo.Slug(), "--head", b, "--state", "open",
+				"--json", "number,title,url,headRefName,headRefOid,headRepositoryOwner")
+		})
+	}
+	wg.Wait()
+	var prs []boxPR
+	for i := range branches {
+		if errs[i] != nil {
+			return nil, fmt.Errorf("asking GitHub for %s's open PR in %s: %w\n  gh auth status    says whether gh is logged in", branches[i], repo.Slug(), errs[i])
+		}
+		for _, pr := range found[i] {
+			// --head matches the name in any fork; sand pushes to the repo itself.
+			owner := pr.HeadRepositoryOwner.Login
+			if pr.HeadRefName == branches[i] && (owner == "" || strings.EqualFold(owner, repo.Owner)) {
+				prs = append(prs, pr)
+			}
+		}
+	}
+	return prs, nil
+}
+
+// skipPRLookup lists the box's branches without asking GitHub for their PRs, for a command that
+// would make no use of them: sign without --yes asks about every branch whatever its PR.
+var skipPRLookup bool

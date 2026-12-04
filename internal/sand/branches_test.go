@@ -2,6 +2,7 @@ package sand
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -311,7 +312,8 @@ func TestUpOpensAPRForEveryDraft(t *testing.T) {
 	if !strings.Contains(log, "create\n--repo\no/r\n--head\nother\n") || !strings.Contains(log, "Other work") {
 		t.Errorf("did not open the drafted PR:\n%s", log)
 	}
-	if strings.Contains(log, "--head\nfeature\n") || strings.Contains(log, "--head\ntopic\n") {
+	// pr create's --head, not the PR lookup's, which asks about every branch by name.
+	if strings.Contains(log, "create\n--repo\no/r\n--head\nfeature\n") || strings.Contains(log, "create\n--repo\no/r\n--head\ntopic\n") {
 		t.Errorf("opened a PR for a branch with no draft:\n%s", log)
 	}
 	if got := mustRun(t, remote, "git", "cat-file", "commit", "other"); !strings.Contains(got, "gpgsig ") {
@@ -440,5 +442,63 @@ func TestUpSkipsAPRWithNothingNew(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(ghLog); strings.Count(string(b), "number=42") > 0 {
 		t.Errorf("asked GitHub about #42 anyway:\n%s", b)
+	}
+}
+
+// A repo with more open PRs than one list holds, tailscale/tailscale, is no reason to refuse: the
+// box's branches are asked about by name, one query each, and a branch cannot have 500 PRs.
+func TestBoxBranchesWorksInARepoWithThousandsOfPRs(t *testing.T) {
+	dir, remote := signRepo(t)
+	harness(t)
+	var prs []string
+	for i := range 499 { // with topic's, exactly the 500 gh returns at most
+		prs = append(prs, fmt.Sprintf(`{"number":%d,"headRefName":"someone-%d"}`, 1000+i, i))
+	}
+	prs = append(prs, `{"number":42,"url":"https://github.com/o/r/pull/42","title":"Fix the thing","headRefName":"topic","headRefOid":"`+strings.Repeat("a", 40)+`"}`)
+	boxWithBranches(t, dir, remote, "["+strings.Join(prs, ",")+"]")
+	cfg, _ := Resolve(flagHost, flagRemoteDir)
+	captureStdout(t)
+	got, err := boxBranches(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range got {
+		if b.target.Branch == "topic" && (!b.hasPR || b.target.Number != 42) {
+			t.Errorf("topic's PR not found: %+v", b)
+		}
+	}
+}
+
+// A fork's PR from a branch named like the box's is someone else's, and is not the box branch's.
+func TestBoxBranchesIgnoresAForksPRFromABranchOfTheSameName(t *testing.T) {
+	dir, remote := signRepo(t)
+	harness(t)
+	boxWithBranches(t, dir, remote, `[{"number":77,"headRefName":"topic","headRepositoryOwner":{"login":"stranger"}}]`)
+	cfg, _ := Resolve(flagHost, flagRemoteDir)
+	captureStdout(t)
+	got, err := boxBranches(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range got {
+		if b.target.Branch == "topic" && b.hasPR {
+			t.Errorf("took a fork's #77 as topic's PR")
+		}
+	}
+}
+
+// sign asks GitHub about PRs only to tell which branches --yes covers. Without --yes it asks about
+// every branch anyway, so it asks GitHub nothing, and a repo GitHub is slow or awkward about, as
+// tailscale/tailscale was, does not stand between the operator and a signature.
+func TestSignWithoutYesAsksGitHubNothing(t *testing.T) {
+	dir, remote := signRepo(t)
+	_, ghLog := harness(t)
+	boxWithBranches(t, dir, remote, `[]`)
+	cmd := signCmd()
+	cmd.SetIn(strings.NewReader("n\nn\nn\nn\n"))
+	captureStdout(t)
+	cmd.RunE(cmd, nil)
+	if b, _ := os.ReadFile(ghLog); strings.Contains(string(b), "pr\nlist") {
+		t.Errorf("sign without --yes asked GitHub for PRs:\n%s", b)
 	}
 }
